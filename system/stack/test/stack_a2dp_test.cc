@@ -823,6 +823,57 @@ TEST_F(StackA2dpTest, test_a2dp_init_codec_config) {
   }
 }
 
+TEST_F(StackA2dpTest, dual_audio_source_capabilities_and_reset) {
+  struct ResetDualAudio {
+    ~ResetDualAudio() { A2DP_SetSbcDualAudioEnabled(false); }
+  } reset;
+  AvdtpSepConfig config{};
+  A2DP_SetSbcDualAudioEnabled(true);
+  ASSERT_TRUE(A2DP_InitCodecConfig(BTAV_A2DP_CODEC_INDEX_SOURCE_SBC, &config));
+  EXPECT_EQ(config.codec_info[3], A2DP_SBC_IE_SAMP_FREQ_44 | A2DP_SBC_IE_CH_MD_JOINT);
+  EXPECT_EQ(config.codec_info[4],
+            A2DP_SBC_IE_BLOCKS_16 | A2DP_SBC_IE_SUBBAND_8 | A2DP_SBC_IE_ALLOC_MD_L);
+  EXPECT_EQ(config.codec_info[5], 2);
+  EXPECT_EQ(config.codec_info[6], 35);
+
+  // Receiving SBC on this device is unaffected by source sharing.
+  ASSERT_TRUE(A2DP_InitCodecConfig(BTAV_A2DP_CODEC_INDEX_SINK_SBC, &config));
+  EXPECT_EQ(0, memcmp(config.codec_info, codec_info_sbc_sink_capability,
+                      codec_info_sbc_sink_capability[0] + 1));
+
+  A2DP_SetSbcDualAudioEnabled(false);
+  ASSERT_TRUE(A2DP_InitCodecConfig(BTAV_A2DP_CODEC_INDEX_SOURCE_SBC, &config));
+  EXPECT_EQ(0,
+            memcmp(config.codec_info, codec_info_sbc_capability, codec_info_sbc_capability[0] + 1));
+}
+
+TEST_F(A2dpCodecConfigTest, dual_audio_negotiates_identical_frames_for_different_receivers) {
+  struct ResetDualAudio {
+    ~ResetDualAudio() { A2DP_SetSbcDualAudioEnabled(false); }
+  } reset;
+  A2DP_SetSbcDualAudioEnabled(true);
+  uint8_t first_caps[AVDT_CODEC_SIZE]{};
+  uint8_t second_caps[AVDT_CODEC_SIZE]{};
+  memcpy(first_caps, codec_info_sbc_sink_capability, codec_info_sbc_sink_capability[0] + 1);
+  memcpy(second_caps, first_caps, sizeof(second_caps));
+  first_caps[6] = 53;
+  second_caps[6] = 250;
+  uint8_t first_config[AVDT_CODEC_SIZE]{};
+  uint8_t second_config[AVDT_CODEC_SIZE]{};
+  A2dpCodecs first({});
+  A2dpCodecs second({});
+  ASSERT_TRUE(first.init());
+  ASSERT_TRUE(second.init());
+  ASSERT_TRUE(first.setCodecConfig(first_caps, true, first_config, true));
+  ASSERT_TRUE(second.setCodecConfig(second_caps, true, second_config, true));
+  EXPECT_TRUE(A2DP_CodecEqualsSbc(first_config, second_config));
+  EXPECT_EQ(first_config[6], 35);
+
+  // A receiver that cannot decode the shared channel mode must not receive it.
+  second_caps[3] = A2DP_SBC_IE_SAMP_FREQ_44 | A2DP_SBC_IE_CH_MD_MONO;
+  EXPECT_FALSE(second.setCodecConfig(second_caps, true, second_config, true));
+}
+
 TEST_F(A2dpCodecConfigTest, createCodec) {
   for (int i = BTAV_A2DP_CODEC_INDEX_MIN; i < BTAV_A2DP_CODEC_INDEX_MAX; i++) {
     btav_a2dp_codec_index_t codec_index = static_cast<btav_a2dp_codec_index_t>(i);

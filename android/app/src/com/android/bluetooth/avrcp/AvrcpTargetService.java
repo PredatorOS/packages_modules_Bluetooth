@@ -368,7 +368,7 @@ public class AvrcpTargetService extends ProfileService {
      *
      * <p>Does nothing if the device doesn't support absolute volume.
      *
-     * <p>The remote device that will receive the request is the A2DP active device.
+     * <p>Updates the active device, or both selected devices while sharing audio.
      */
     public void sendVolumeChanged(int deviceVolume) {
         BluetoothDevice activeDevice = getA2dpActiveDevice();
@@ -377,7 +377,15 @@ public class AvrcpTargetService extends ProfileService {
             return;
         }
 
-        mVolumeManager.sendVolumeChanged(activeDevice, deviceVolume);
+        List<BluetoothDevice> sharedDevices = getAdapterService().getA2dpService()
+                .map(A2dpService::getAudioSharingDevices).orElse(List.of());
+        if (sharedDevices.isEmpty()) {
+            mVolumeManager.sendVolumeChanged(activeDevice, deviceVolume);
+        } else {
+            for (BluetoothDevice device : sharedDevices) {
+                mVolumeManager.sendVolumeChanged(device, deviceVolume);
+            }
+        }
     }
 
     /**

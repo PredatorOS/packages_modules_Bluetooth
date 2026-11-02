@@ -128,6 +128,11 @@ BtStatus btif_av_source_init(btav_source_callbacks_t* callbacks, int max_connect
 BtStatus btif_av_source_connect(const RawAddress& peer_address);
 BtStatus btif_av_source_disconnect(const RawAddress& peer_address);
 BtStatus btif_av_source_set_silence_device(const RawAddress& peer_address, bool silence);
+bool btif_av_source_reconfigure_audio_sharing(bool enabled,
+                                              std::vector<btav_a2dp_codec_info_t>* codecs);
+bool btif_av_source_is_sharing_compatible(const RawAddress& peer_address);
+// Called on the native Bluetooth main thread by AVRCP.
+bool btif_av_source_is_sharing_peer(const RawAddress& peer_address);
 BtStatus btif_av_source_set_active_device(const RawAddress& peer_address);
 BtStatus btif_av_source_set_codec_config_preference(
         const RawAddress& peer_address, std::vector<btav_a2dp_codec_config_t> codec_preferences);

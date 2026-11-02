@@ -317,7 +317,8 @@ bool setup_codec(const ::bluetooth::audio::a2dp::ahal_codec_configuration& confi
 
   // Compute the codec configuration for the hardware encoding session and
   // check if the parameters are supported.
-  if (codec::getHalCodecConfiguration(config, &codec_config)) {
+  if (offloading_hal_interface != nullptr &&
+      codec::getHalCodecConfiguration(config, &codec_config)) {
     if (!is_hal_2_0_offloading()) {
       log::info("Switching BluetoothAudio HAL to Hardware");
       end_session();

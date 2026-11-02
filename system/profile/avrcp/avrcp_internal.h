@@ -86,6 +86,7 @@ public:
 class A2dpInterface {
 public:
   virtual RawAddress active_peer() = 0;
+  virtual bool is_peer_in_audio_sharing(const RawAddress& peer_address) = 0;
   virtual bool is_peer_in_silence_mode(const RawAddress& peer_address) = 0;
   virtual void connect_audio_sink_delayed(uint8_t handle, const RawAddress& peer_address) = 0;
   virtual uint16_t find_audio_sink_service(const RawAddress& peer_address,

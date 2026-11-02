@@ -227,6 +227,7 @@ private:
 class FakeA2dpInterface : public A2dpInterface {
 public:
   RawAddress active_peer() { return RawAddress::kAny; }
+  bool is_peer_in_audio_sharing(const RawAddress&) override { return false; }
   bool is_peer_in_silence_mode(const RawAddress& /* peer_address */) { return false; }
   void connect_audio_sink_delayed(uint8_t /* handle */, const RawAddress& /* peer_address */) {
     return;

@@ -1366,6 +1366,29 @@ TEST_F(AvrcpDeviceTest, playPushedInactiveDeviceTest) {
   SendMessage(1, play_pushed_pkt);
 }
 
+TEST_F(AvrcpDeviceTest, sharedPeerPauseReachesCurrentPlayer) {
+  MockMediaInterface interface;
+  NiceMock<MockA2dpInterface> a2dp_interface;
+  MockVolumeInterface vol_interface;
+  test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
+  EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(RawAddress::kEmpty));
+  EXPECT_CALL(a2dp_interface, is_peer_in_audio_sharing(test_device->GetAddress()))
+          .WillRepeatedly(Return(true));
+  EXPECT_CALL(interface, SetActiveDevice(_)).Times(0);
+  PlayStatus status = {0x1234, 0x5678, PlayState::PLAYING};
+  EXPECT_CALL(interface, GetPlayStatus(_)).WillOnce(WithArg<0>([&](auto cb) {
+    std::move(cb).Run(status);
+  }));
+  auto command = PassThroughPacketBuilder::MakeBuilder(false, true, AVRC_ID_PAUSE);
+  auto response = PassThroughPacketBuilder::MakeBuilder(true, true, AVRC_ID_PAUSE);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(response)))).Times(1);
+  EXPECT_CALL(interface, SendKeyEvent(test_device->GetAddress(), AVRC_ID_PAUSE, KeyState::PUSHED))
+          .Times(1);
+  auto packet = TestAvrcpPacket::Make();
+  command->Serialize(packet);
+  SendMessage(1, packet);
+}
+
 TEST_F(AvrcpDeviceTest, mediaKeyActiveDeviceTest) {
   MockMediaInterface interface;
   NiceMock<MockA2dpInterface> a2dp_interface;

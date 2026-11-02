@@ -54,6 +54,7 @@
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
 #include "stack/include/a2dp_constants.h"
+#include "stack/include/a2dp_sbc.h"
 #include "stack/include/avct_api.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/avrc_api.h"
@@ -1030,6 +1031,12 @@ void bta_av_dup_audio_buf(tBTA_AV_SCB* p_scb, BT_HDR* p_buf) {
     }
     if (!(bta_av_cb.conn_audio & BTA_AV_HNDL_TO_MSK(i))) {
       continue; /* Audio is not connected */
+    }
+
+    if (A2DP_IsSbcDualAudioEnabled() &&
+        (!A2DP_CodecEqualsSbc(p_scb->cfg.codec_info, p_scbi->cfg.codec_info) ||
+         p_scb->cfg.num_protect != p_scbi->cfg.num_protect)) {
+      continue;
     }
 
     /* Enqueue the data */

@@ -131,6 +131,15 @@ class A2dpNativeInterface(
         codecConfigOffloading: Array<BluetoothCodecConfig>,
     )
 
+    external fun configureDualAudio(enabled: Boolean)
+
+    external fun reconfigureAudioSharing(enabled: Boolean): Boolean
+
+    fun isSharingCompatible(device: BluetoothDevice): Boolean =
+        isSharingCompatibleNative(getByteAddress(device))
+
+    private external fun isSharingCompatibleNative(address: ByteArray): Boolean
+
     private external fun cleanupNative()
 
     private external fun getSupportedCodecTypesNative(): Array<BluetoothCodecType>

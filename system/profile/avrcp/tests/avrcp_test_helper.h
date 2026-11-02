@@ -96,6 +96,7 @@ public:
   MOCK_METHOD1(event_open, void(const RawAddress&));
   MOCK_METHOD1(event_close, void(const RawAddress&));
   MOCK_METHOD0(active_peer, RawAddress());
+  MOCK_METHOD1(is_peer_in_audio_sharing, bool(const RawAddress&));
   MOCK_METHOD1(is_peer_in_silence_mode, bool(const RawAddress&));
   MOCK_METHOD2(connect_audio_sink_delayed, void(uint8_t, const RawAddress&));
   MOCK_METHOD2(find_audio_sink_service, uint16_t(const RawAddress&, tA2DP_FIND_CBACK));

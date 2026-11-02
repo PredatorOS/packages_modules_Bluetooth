@@ -70,6 +70,10 @@ AvrcpService::ServiceInterfaceImpl* AvrcpService::service_interface_ = nullptr;
 static class A2dpInterfaceImpl : public A2dpInterface {
   RawAddress active_peer() override { return btif_av_source_active_peer(); }
 
+  bool is_peer_in_audio_sharing(const RawAddress& peer_address) override {
+    return btif_av_source_is_sharing_peer(peer_address);
+  }
+
   bool is_peer_in_silence_mode(const RawAddress& peer_address) override {
     return btif_av_is_peer_silenced(peer_address);
   }

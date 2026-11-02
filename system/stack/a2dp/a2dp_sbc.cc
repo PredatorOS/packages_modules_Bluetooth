@@ -31,6 +31,7 @@
 #include <com_android_bluetooth_flags.h>
 #include <string.h>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <sstream>
@@ -77,6 +78,24 @@ static const tA2DP_SBC_CIE a2dp_sbc_source_caps = {
         A2DP_SBC_IE_MIN_BITPOOL,           /* min_bitpool */
         A2DP_SBC_MAX_BITPOOL,              /* max_bitpool */
         BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16 /* bits_per_sample */
+};
+
+static std::atomic_bool dual_audio_enabled = false;
+
+void A2DP_SetSbcDualAudioEnabled(bool enabled) { dual_audio_enabled.store(enabled); }
+
+bool A2DP_IsSbcDualAudioEnabled() { return dual_audio_enabled.load(); }
+
+// Both receivers consume the same encoded frames, including the bitpool range.
+static const tA2DP_SBC_CIE a2dp_sbc_dual_audio_caps = {
+        A2DP_SBC_IE_SAMP_FREQ_44,
+        A2DP_SBC_IE_CH_MD_JOINT,
+        A2DP_SBC_IE_BLOCKS_16,
+        A2DP_SBC_IE_SUBBAND_8,
+        A2DP_SBC_IE_ALLOC_MD_L,
+        A2DP_SBC_IE_MIN_BITPOOL,
+        35,
+        BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16,
 };
 
 /* SBC Sink codec capabilities */
@@ -788,7 +807,10 @@ const tA2DP_DECODER_INTERFACE* A2DP_GetDecoderInterfaceSbc(const uint8_t* p_code
 }
 
 bool A2DP_InitCodecConfigSbc(AvdtpSepConfig* p_cfg) {
-  return A2DP_BuildInfoSbc(AVDT_MEDIA_TYPE_AUDIO, &a2dp_sbc_source_caps, p_cfg->codec_info);
+  return A2DP_BuildInfoSbc(
+          AVDT_MEDIA_TYPE_AUDIO,
+          A2DP_IsSbcDualAudioEnabled() ? &a2dp_sbc_dual_audio_caps : &a2dp_sbc_source_caps,
+          p_cfg->codec_info);
 }
 
 bool A2DP_InitCodecConfigSbcSink(AvdtpSepConfig* p_cfg) {
@@ -995,7 +1017,10 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
   uint8_t block_len;
   uint8_t num_subbands;
   uint8_t alloc_method;
-  const tA2DP_SBC_CIE* p_a2dp_sbc_caps = (is_source_) ? &a2dp_sbc_source_caps : &a2dp_sbc_sink_caps;
+  const tA2DP_SBC_CIE* p_a2dp_sbc_caps =
+          is_source_ ? (A2DP_IsSbcDualAudioEnabled() ? &a2dp_sbc_dual_audio_caps
+                                                     : &a2dp_sbc_source_caps)
+                     : &a2dp_sbc_sink_caps;
 
   /*For PTS TC AVDTP/SRC/INT/SIG/SMG/BV-33-C*/
   uint8_t peer_ch_mode;

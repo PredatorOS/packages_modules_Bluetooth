@@ -19,16 +19,24 @@
 #include <gtest/gtest.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
 #include "bta/include/bta_av_api.h"
 #include "osi/include/allocator.h"
 #include "stack/avdt/avdt_int.h"
+#include "stack/include/a2dp_sbc.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/main_thread.h"
 #include "stack/test/common/mock_stack_avdt_msg.h"
 #include "test/common/mock_functions.h"
+
+namespace {
+bool sbc_dual_audio_enabled = false;
+}
+
+bool A2DP_IsSbcDualAudioEnabled() { return sbc_dual_audio_enabled; }
 
 bluetooth::common::MessageLoopThread* get_main_thread() { return nullptr; }
 
@@ -107,6 +115,48 @@ protected:
 AvdtpRcb StackAvdtpTest::reg_ctrl_block_{};
 uint8_t StackAvdtpTest::callback_event_ = AVDT_MAX_EVT + 1;
 uint8_t StackAvdtpTest::scb_handle_ = 0;
+
+class StackAvdtpSharedWriteTest : public StackAvdtpTest,
+                                 public testing::WithParamInterface<bool> {};
+
+TEST_P(StackAvdtpSharedWriteTest, SecondaryWriteReachesTransportOnlyWhileSharing) {
+  auto* secondary = avdt_scb_by_hdl(scb_handle_);
+  auto* current = &avdtp_cb.ccb[0].scb[0];
+  ASSERT_NE(current, secondary);
+  const auto saved_allocated = current->allocated;
+  const auto saved_state = current->state;
+  const auto saved_current = current->curr_stream;
+  const auto* saved_actions = avdtp_cb.p_scb_act;
+  tAVDT_SCB_ACTION actions[AVDT_SCB_NUM_ACTIONS];
+  std::copy_n(saved_actions, AVDT_SCB_NUM_ACTIONS, actions);
+  actions[AVDT_SCB_HDL_WRITE_REQ] = [](AvdtpScb*, tAVDT_SCB_EVT*) {
+    inc_func_call_count("shared_write");
+  };
+  actions[AVDT_SCB_CHK_SND_PKT] = [](AvdtpScb*, tAVDT_SCB_EVT*) {
+    inc_func_call_count("shared_send");
+  };
+  avdtp_cb.p_scb_act = actions;
+  current->allocated = true;
+  current->state = AVDT_SCB_STREAM_ST;
+  current->curr_stream = true;
+  secondary->state = AVDT_SCB_STREAM_ST;
+  secondary->curr_stream = false;
+  sbc_dual_audio_enabled = GetParam();
+
+  tAVDT_SCB_EVT data{};
+  avdt_scb_event(secondary, AVDT_SCB_API_WRITE_REQ_EVT, &data);
+  EXPECT_EQ(get_func_call_count("shared_write"), GetParam() ? 1 : 0);
+  EXPECT_EQ(get_func_call_count("shared_send"), GetParam() ? 1 : 0);
+  EXPECT_EQ(callback_event_, GetParam() ? AVDT_MAX_EVT + 1 : AVDT_WRITE_CFM_EVT);
+
+  sbc_dual_audio_enabled = false;
+  avdtp_cb.p_scb_act = saved_actions;
+  current->allocated = saved_allocated;
+  current->state = saved_state;
+  current->curr_stream = saved_current;
+}
+
+INSTANTIATE_TEST_SUITE_P(SharingMode, StackAvdtpSharedWriteTest, testing::Bool());
 
 TEST_F(StackAvdtpTest, test_delay_report_as_accept) {
   // Get SCB ready to send response

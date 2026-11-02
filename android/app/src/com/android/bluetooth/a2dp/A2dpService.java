@@ -42,6 +42,9 @@ import android.bluetooth.BluetoothUuid;
 import android.bluetooth.BufferConstraints;
 import android.companion.CompanionDeviceManager;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -68,6 +71,10 @@ import com.android.bluetooth.le_audio.LeAudioService;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -90,7 +97,7 @@ public class A2dpService extends ConnectableProfile {
     private final Looper mLooper;
     private final Handler mHandler;
     // Upper limit of all A2DP devices that are Connected or Connecting
-    private final int mMaxConnectedAudioDevices;
+    private volatile int mMaxConnectedAudioDevices;
 
     @GuardedBy("mStateMachines")
     private BluetoothDevice mActiveDevice;
@@ -105,7 +112,7 @@ public class A2dpService extends ConnectableProfile {
     // Upper limit of all A2DP devices: Bonded or Connected
     private static final int MAX_A2DP_STATE_MACHINES = 50;
     // A2DP Offload Enabled in platform
-    private final boolean mA2dpOffloadEnabled;
+    private volatile boolean mA2dpOffloadEnabled;
     private final boolean mAlsDisabled;
     private final boolean mA2dpCodecExtensiblityEnabled;
     private boolean mSetCodecConfig;
@@ -122,6 +129,23 @@ public class A2dpService extends ConnectableProfile {
     private static final int APTX_LL = 0x2000;
     private static final long APTX_MODE_MASK = 0x7000;
     private static final long APTX_SCAN_FILTER_MASK = 0x8000;
+
+    private static final String SHARING_REQUEST =
+            "com.android.bluetooth.action.REQUEST_AUDIO_SHARING";
+    private static final String SHARING_QUERY =
+            "com.android.bluetooth.action.QUERY_AUDIO_SHARING";
+    private static final String SHARING_STATE =
+            "com.android.bluetooth.action.AUDIO_SHARING_STATE";
+    private BroadcastReceiver mSharingReceiver;
+    private volatile boolean mSharingMode;
+    private volatile boolean mSharingReconfiguring;
+    private volatile boolean mSharingPending;
+    private boolean mSharingClosed;
+    private volatile List<BluetoothDevice> mSharingTargets = List.of();
+    private volatile List<BluetoothDevice> mSharedDevices = List.of();
+    private List<BluetoothDevice> mSharingFailedDevices = List.of();
+    private BluetoothDevice mSharingFallback;
+    private final Runnable mSharingTimeout = this::failAudioSharing;
 
     private final AudioManagerAudioDeviceCallback mAudioManagerAudioDeviceCallback =
             new AudioManagerAudioDeviceCallback();
@@ -168,6 +192,7 @@ public class A2dpService extends ConnectableProfile {
              "persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", false);
         mSetCodecConfig = false;
         mMaxConnectedAudioDevices = getAdapterService().getMaxConnectedAudioDevices();
+        mNativeInterface.configureDualAudio(false);
         Log.i(TAG, "Max connected audio devices set to " + mMaxConnectedAudioDevices);
 
         mA2dpCodecConfig = new A2dpCodecConfig(this, mNativeInterface, mAudioManager);
@@ -179,6 +204,23 @@ public class A2dpService extends ConnectableProfile {
 
         mA2dpOffloadEnabled = getAdapterService().isA2dpOffloadEnabled();
         Log.d(TAG, "A2DP offload flag set to " + mA2dpOffloadEnabled);
+        mSharingReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (SHARING_QUERY.equals(intent.getAction())) {
+                    publishAudioSharingState(mSharingPending ? "connecting" :
+                            (mSharingFailedDevices.isEmpty() ? "ready" : "failed"));
+                } else if (SHARING_REQUEST.equals(intent.getAction())) {
+                    handleAudioSharingRequest(intent.getStringArrayListExtra("devices"));
+                }
+            }
+        };
+        IntentFilter sharingFilter = new IntentFilter(SHARING_REQUEST);
+        sharingFilter.addAction(SHARING_QUERY);
+        registerReceiver(mSharingReceiver, sharingFilter,
+                android.Manifest.permission.BLUETOOTH_PRIVILEGED, mHandler,
+                Context.RECEIVER_EXPORTED);
+        publishAudioSharingState("idle");
 
         if (!true) {
             mAudioManager.registerAudioDeviceCallback(mAudioManagerAudioDeviceCallback, mHandler);
@@ -197,6 +239,16 @@ public class A2dpService extends ConnectableProfile {
     @Override
     public void cleanup() {
         Log.i(TAG, "cleanup()");
+        if (mSharingClosed) {
+            return;
+        }
+        mSharingClosed = true;
+        mSharingMode = false;
+        unregisterReceiver(mSharingReceiver);
+        mSharedDevices = List.of();
+        mSharingTargets = List.of();
+        publishAudioSharingState("idle");
+
 
         // Step 9: Clear active device and stop playing audio
         removeActiveDevice(true);
@@ -368,6 +420,11 @@ public class A2dpService extends ConnectableProfile {
      * @return true if connection is allowed, otherwise false
      */
     public boolean okToConnect(BluetoothDevice device, boolean isOutgoingRequest) {
+        if (mSharingReconfiguring ||
+                ((mSharingMode || mSharingPending) && !mSharingTargets.contains(device))) {
+            return false;
+        }
+
         Log.i(TAG, "okToConnect: device " + device + " isOutgoingRequest: " + isOutgoingRequest);
         // Check if this is an incoming connection in Quiet mode.
         if (getAdapterService().isQuietModeEnabled() && !isOutgoingRequest) {
@@ -516,6 +573,9 @@ public class A2dpService extends ConnectableProfile {
                 }
             }
         }
+        if (mSharingMode && !mSharingPending && !mSharingClosed) {
+            mHandler.post(() -> publishAudioSharingState("ready"));
+        }
         return true;
     }
 
@@ -642,6 +702,9 @@ public class A2dpService extends ConnectableProfile {
                     previousActiveDevice,
                     BluetoothProfileConnectionInfo.createA2dpInfo(true, rememberedVolume));
         }
+        if (mSharingMode && !mSharingPending && !mSharingClosed) {
+            mHandler.post(() -> publishAudioSharingState("ready"));
+        }
         return true;
     }
 
@@ -751,6 +814,9 @@ public class A2dpService extends ConnectableProfile {
      */
     public void setCodecConfigPreference(BluetoothDevice device, BluetoothCodecConfig codecConfig) {
         Log.d(TAG, "setCodecConfigPreference(" + device + "): " + Objects.toString(codecConfig));
+        if (mSharingMode && codecConfig.getCodecType() != BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC) {
+            return;
+        }
         if (device == null) {
             synchronized (mStateMachines) {
                 device = mActiveDevice;
@@ -1006,6 +1072,7 @@ public class A2dpService extends ConnectableProfile {
                 Log.e(TAG, "onCodecConfigChangedFromNative(" + device + "): no state machine");
             }
         }
+        mHandler.post(this::advanceAudioSharing);
     }
 
     void onAudioDelayReportedFromNative(BluetoothDevice device, int audioDelay) {
@@ -1465,6 +1532,211 @@ public class A2dpService extends ConnectableProfile {
         getAdapterService()
                 .updateProfileConnectionAdapterProperties(
                         device, getProfileId(), toState, fromState);
+        if (!mSharingPending && mSharingMode && toState == STATE_DISCONNECTED
+                && mSharedDevices.contains(device)) {
+            List<BluetoothDevice> remaining = new ArrayList<>(mSharedDevices);
+            remaining.remove(device);
+            beginAudioSharing(remaining, false);
+        } else {
+            mHandler.post(this::advanceAudioSharing);
+        }
+    }
+
+    @VisibleForTesting
+    void handleAudioSharingRequest(List<String> addresses) {
+        if (mSharingClosed || !isAvailable() || addresses == null) {
+            return;
+        }
+        android.os.UserManager userManager = obtainSystemService(android.os.UserManager.class);
+        if (userManager != null && userManager.hasUserRestriction(
+                android.os.UserManager.DISALLOW_CONFIG_BLUETOOTH)) {
+            publishAudioSharingState(mSharingPending ? "connecting" : "failed");
+            return;
+        }
+        List<BluetoothDevice> devices = new ArrayList<>();
+        try {
+            if (addresses.size() > 2) {
+                throw new JSONException("At most two audio devices can be selected");
+            }
+            for (String address : addresses) {
+                if (!BluetoothAdapter.checkBluetoothAddress(address)) {
+                    throw new JSONException("Invalid Bluetooth address");
+                }
+                BluetoothDevice device = getAdapterService().getRemoteDevice(address);
+                if (devices.contains(device)
+                        || getAdapterService().getBondState(device) != BluetoothDevice.BOND_BONDED
+                        || getConnectionPolicy(device) == CONNECTION_POLICY_FORBIDDEN
+                        || !Util.arrayContains(getAdapterService().getRemoteUuids(device),
+                                BluetoothUuid.A2DP_SINK)) {
+                    throw new JSONException("Device is not an available paired A2DP sink");
+                }
+                devices.add(device);
+            }
+        } catch (JSONException | IllegalArgumentException e) {
+            Log.w(TAG, "Ignoring invalid audio sharing selection", e);
+            publishAudioSharingState(mSharingPending ? "connecting" : "failed");
+            return;
+        }
+        beginAudioSharing(devices, false);
+    }
+
+    private List<BluetoothDevice> getAudioSharingBusyDevices() {
+        synchronized (mStateMachines) {
+            return mStateMachines.values().stream()
+                    .filter(stateMachine -> stateMachine.getConnectionState() != STATE_DISCONNECTED)
+                    .map(A2dpStateMachine::getDevice).toList();
+        }
+    }
+
+    private void beginAudioSharing(List<BluetoothDevice> devices, boolean recovering) {
+        if (mSharingClosed) {
+            return;
+        }
+        if (!recovering) {
+            mSharingFailedDevices = List.of();
+            if (!mSharingPending) {
+                mSharingFallback = getActiveDevice();
+            }
+        }
+        mSharingTargets = List.copyOf(devices);
+        mSharingPending = true;
+        mSharingReconfiguring = (devices.size() == 2) != mSharingMode;
+        mHandler.removeCallbacks(mSharingTimeout);
+        mHandler.postDelayed(mSharingTimeout, 25000);
+        publishAudioSharingState("connecting");
+        if (mSharingReconfiguring) {
+            // Suppress the noisy intent while transferring back to the requested media outputs.
+            removeActiveDevice(false);
+            for (BluetoothDevice connected : getAudioSharingBusyDevices()) {
+                disconnect(connected);
+            }
+        } else {
+            for (BluetoothDevice connected : getAudioSharingBusyDevices()) {
+                if (!mSharingTargets.contains(connected)) {
+                    disconnect(connected);
+                }
+            }
+            if (devices.isEmpty()) {
+                removeActiveDevice(false);
+            }
+        }
+        advanceAudioSharing();
+    }
+
+    private void advanceAudioSharing() {
+        if (!mSharingPending || mSharingClosed) {
+            return;
+        }
+        if (mSharingReconfiguring) {
+            if (!getAudioSharingBusyDevices().isEmpty()) {
+                return;
+            }
+            removeActiveDevice(false);
+            boolean sharing = mSharingTargets.size() == 2;
+            if (!mNativeInterface.reconfigureAudioSharing(sharing)) {
+                failAudioSharing();
+                return;
+            }
+            synchronized (mStateMachines) {
+                for (A2dpStateMachine stateMachine : mStateMachines.values()) {
+                    stateMachine.doQuit();
+                }
+                mStateMachines.clear();
+            }
+            mSharingMode = sharing;
+            mMaxConnectedAudioDevices = sharing
+                    ? 2 : getAdapterService().getMaxConnectedAudioDevices();
+            mA2dpOffloadEnabled = !sharing && getAdapterService().isA2dpOffloadEnabled();
+            mSharingReconfiguring = false;
+        }
+        for (BluetoothDevice connected : getAudioSharingBusyDevices()) {
+            if (!mSharingTargets.contains(connected)) {
+                return;
+            }
+        }
+        for (BluetoothDevice device : mSharingTargets) {
+            int state = getConnectionState(device);
+            if (state == STATE_DISCONNECTED && !connect(device)) {
+                failAudioSharing();
+                return;
+            }
+            if (state != STATE_CONNECTED) {
+                return;
+            }
+        }
+        if (!mSharingTargets.isEmpty() && !setActiveDevice(mSharingTargets.get(0))) {
+            failAudioSharing();
+            return;
+        }
+        if (mSharingMode) {
+            for (BluetoothDevice device : mSharingTargets) {
+                if (getCodecStatus(device) == null) {
+                    return;
+                }
+                if (!mNativeInterface.isSharingCompatible(device)) {
+                    failAudioSharing();
+                    return;
+                }
+            }
+        }
+        mSharedDevices = mSharingTargets;
+        mSharingPending = false;
+        mHandler.removeCallbacks(mSharingTimeout);
+        publishAudioSharingState(mSharingFailedDevices.isEmpty() ? "ready" : "failed");
+    }
+
+    private void failAudioSharing() {
+        if (!mSharingPending || mSharingClosed) {
+            return;
+        }
+        Log.w(TAG, "Audio sharing selection failed; restoring the previous output");
+        mHandler.removeCallbacks(mSharingTimeout);
+        if (mSharingFailedDevices.isEmpty() && mSharingTargets.size() == 2) {
+            BluetoothDevice fallback = mSharingFallback;
+            mSharingFailedDevices = mSharingTargets.stream()
+                    .filter(device -> !device.equals(fallback)).toList();
+            beginAudioSharing(fallback == null ? List.of() : List.of(fallback), true);
+            return;
+        }
+        mSharingPending = false;
+        mSharingReconfiguring = false;
+        if (mSharingFailedDevices.isEmpty()) {
+            mSharingFailedDevices = mSharingTargets;
+        }
+        removeActiveDevice(true);
+        mSharedDevices = List.of();
+        publishAudioSharingState("failed");
+    }
+
+    /** Returns the ready classic A2DP sharing participants. */
+    public List<BluetoothDevice> getAudioSharingDevices() {
+        return mSharingMode && !mSharingPending && getActiveDevice() != null
+                ? mSharedDevices : List.of();
+    }
+
+    private void publishAudioSharingState(String status) {
+        try {
+            JSONObject state = new JSONObject();
+            state.put("status", status);
+            state.put("sharing", mSharingMode);
+            state.put("devices", audioSharingAddresses(
+                    mSharingMode && getActiveDevice() != null ? mSharedDevices : List.of()));
+            state.put("requested", audioSharingAddresses(mSharingTargets));
+            state.put("failed", audioSharingAddresses(mSharingFailedDevices));
+            Intent update = new Intent(SHARING_STATE).setPackage("com.android.systemui");
+            update.putExtra("state", state.toString());
+            sendBroadcast(update, android.Manifest.permission.BLUETOOTH_PRIVILEGED);
+        } catch (JSONException e) {
+            Log.e(TAG, "Cannot report audio sharing state", e);
+        }
+    }
+
+    private static JSONArray audioSharingAddresses(List<BluetoothDevice> devices) {
+        JSONArray addresses = new JSONArray();
+        for (BluetoothDevice device : devices) {
+            addresses.put(device.getAddress());
+        }
+        return addresses;
     }
 
     /** Retrieves the most recently connected device in the A2DP connected devices list. */

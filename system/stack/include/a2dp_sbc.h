@@ -30,6 +30,12 @@
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
+constexpr uint16_t A2DP_SBC_DUAL_AUDIO_MTU = 323;
+
+// Configure only while the A2DP source is stopped, before codec initialization.
+void A2DP_SetSbcDualAudioEnabled(bool enabled);
+bool A2DP_IsSbcDualAudioEnabled();
+
 class A2dpCodecConfigSbcBase : public A2dpCodecConfig {
 protected:
   A2dpCodecConfigSbcBase(btav_a2dp_codec_index_t codec_index, const std::string& name,

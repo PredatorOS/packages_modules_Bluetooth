@@ -33,6 +33,7 @@
 #include "avdt_int.h"
 #include "internal_include/bt_target.h"
 #include "osi/include/alarm.h"
+#include "stack/include/a2dp_sbc.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/avdtc_api.h"
 
@@ -763,8 +764,7 @@ void avdt_scb_event(AvdtpScb* p_scb, uint8_t event, tAVDT_SCB_EVT* p_data) {
                event, avdt_scb_evt_str[event], avdt_scb_st_str[p_scb->state],
                std::format_ptr(p_scb), p_scb->stream_config.scb_index);
 
-  /* Check that we only send AVDT_SCB_API_WRITE_REQ_EVT to the active stream
-   * device */
+  /* Sharing allows several compatible SBC source streams */
   uint8_t num_st_streams = 0;
   int ccb_index = -1;
   int scb_index = -1;
@@ -784,7 +784,8 @@ void avdt_scb_event(AvdtpScb* p_scb, uint8_t event, tAVDT_SCB_EVT* p_data) {
 
   if (num_st_streams == 1) {
     avdtp_cb.ccb[ccb_index].scb[scb_index].curr_stream = true;
-  } else if (num_st_streams > 1 && !p_scb->curr_stream && event == AVDT_SCB_API_WRITE_REQ_EVT) {
+  } else if (num_st_streams > 1 && !p_scb->curr_stream &&
+             event == AVDT_SCB_API_WRITE_REQ_EVT && !A2DP_IsSbcDualAudioEnabled()) {
     log::error("ignore AVDT_SCB_API_WRITE_REQ_EVT");
     avdt_scb_free_pkt(p_scb, p_data);
     return;

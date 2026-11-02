@@ -155,7 +155,10 @@ static void filter_cover_art(SongInfo& s) {
   }
 }
 
-bool Device::IsActive() const { return address_ == a2dp_interface_->active_peer(); }
+bool Device::IsActive() const {
+  return address_ == a2dp_interface_->active_peer() ||
+         a2dp_interface_->is_peer_in_audio_sharing(address_);
+}
 
 bool Device::IsInSilenceMode() const { return a2dp_interface_->is_peer_in_silence_mode(address_); }
 
