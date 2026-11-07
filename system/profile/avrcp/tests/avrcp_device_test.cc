@@ -1309,6 +1309,36 @@ TEST_F(AvrcpDeviceTest, setVolumeAfterReconnectionTest) {
   test_device->SetVolume(vol);
 }
 
+TEST_F(AvrcpDeviceTest, setVolumeSendsNewestRequestWhenResponseRepeatsLevel) {
+  MockMediaInterface interface;
+  NiceMock<MockA2dpInterface> a2dp_interface;
+  NiceMock<MockVolumeInterface> vol_interface;
+  test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
+  EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
+  auto respond = [&](uint8_t volume) {
+    auto response = SetAbsoluteVolumeResponseBuilder::MakeBuilder(volume);
+    auto packet = TestAvrcpPacket::Make();
+    response->Serialize(packet);
+    SendMessage(0, packet);
+  };
+
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x48))))
+          .Times(1);
+  test_device->SetVolume(0x48);
+  respond(0x48);
+
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x20))))
+          .Times(1);
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x00))))
+          .Times(1);
+  test_device->SetVolume(0x20);
+  test_device->SetVolume(0x00);
+  respond(0x48);
+}
+
 TEST_F(AvrcpDeviceTest, playPushedActiveDeviceTest) {
   MockMediaInterface interface;
   NiceMock<MockA2dpInterface> a2dp_interface;
