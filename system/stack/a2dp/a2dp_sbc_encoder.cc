@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdint>
 
@@ -171,6 +172,16 @@ static void a2dp_sbc_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_
     log::error("Cannot update the codec encoder for {}: invalid bitpool, min={} max={}",
                a2dp_codec_config->name(), min_bitpool, max_bitpool);
     return;
+  }
+  if (A2DP_IsSbcDualAudioEnabled()) {
+    int sharing_min_bitpool;
+    int sharing_max_bitpool;
+    uint16_t sharing_mtu;
+    A2DP_GetSbcSharingLimits(&sharing_min_bitpool, &sharing_max_bitpool, &sharing_mtu);
+    if (sharing_min_bitpool <= max_bitpool && sharing_max_bitpool >= min_bitpool) {
+      min_bitpool = std::max(min_bitpool, sharing_min_bitpool);
+      max_bitpool = std::min(max_bitpool, sharing_max_bitpool);
+    }
   }
 
   // The feeding parameters

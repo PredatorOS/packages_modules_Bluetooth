@@ -160,6 +160,10 @@ bool Device::IsActive() const {
          a2dp_interface_->is_peer_in_audio_sharing(address_);
 }
 
+bool Device::OwnsSystemVolume() const {
+  return a2dp_interface_ == nullptr || address_ == a2dp_interface_->active_peer();
+}
+
 bool Device::IsInSilenceMode() const { return a2dp_interface_->is_peer_in_silence_mode(address_); }
 
 bool Device::IsPendingPlay() {
@@ -285,8 +289,12 @@ void Device::VendorPacketHandler(uint8_t label, std::shared_ptr<VendorPacket> pk
         log::info("SET_ABSOLUTE_VOLUME label: {}, volume_: {}, last vol: {}", label, volume_, vol);
         if (volume_ != vol) {
           volume_ = vol;
-          if (!pending.has_value() && volume_interface_ != nullptr) {
+          if (pending.has_value()) {
+            // Report the final volume instead.
+          } else if (volume_interface_ != nullptr && OwnsSystemVolume()) {
             volume_interface_->SetVolume(volume_);
+          } else if (volume_interface_ != nullptr) {
+            volume_interface_->DeviceVolumeChanged(address_, volume_);
           }
         }
         if (pending.has_value()) {
@@ -788,7 +796,12 @@ void Device::HandleVolumeChanged(uint8_t label,
   if (volume_ != vol) {
     volume_ = vol;
     log::info("Volume has changed to {}", (uint32_t)volume_);
-    volume_interface_->SetVolume(volume_);
+    if (OwnsSystemVolume()) {
+      volume_interface_->SetVolume(volume_);
+    } else {
+      log::info("Keeping volume change local to sharing receiver {}", address_);
+      volume_interface_->DeviceVolumeChanged(address_, volume_);
+    }
   } else {
     log::info("ignore same volume {}", (uint32_t)volume_);
   }

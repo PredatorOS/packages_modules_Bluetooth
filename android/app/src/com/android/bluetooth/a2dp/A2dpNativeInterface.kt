@@ -31,6 +31,14 @@ class A2dpNativeInterface(
     private var supportedCodecTypes: Array<BluetoothCodecType>? = null
     companion object {
         private val TAG = A2dpNativeInterface::class.java.simpleName
+
+        // Keep in sync with btif_av.h
+        const val SHARING_RECONFIGURED = 0
+        const val SHARING_RECONFIGURE_BUSY = 1
+        const val SHARING_RECONFIGURE_FAILED = 2
+        const val SHARING_COMPATIBLE = 0
+        const val SHARING_NOT_READY = 1
+        const val SHARING_INCOMPATIBLE = 2
     }
     /**
      * Initializes the native interface.
@@ -133,12 +141,12 @@ class A2dpNativeInterface(
 
     external fun configureDualAudio(enabled: Boolean)
 
-    external fun reconfigureAudioSharing(enabled: Boolean): Boolean
+    external fun reconfigureAudioSharing(enabled: Boolean): Int
 
-    fun isSharingCompatible(device: BluetoothDevice): Boolean =
+    fun isSharingCompatible(device: BluetoothDevice): Int =
         isSharingCompatibleNative(getByteAddress(device))
 
-    private external fun isSharingCompatibleNative(address: ByteArray): Boolean
+    private external fun isSharingCompatibleNative(address: ByteArray): Int
 
     private external fun cleanupNative()
 

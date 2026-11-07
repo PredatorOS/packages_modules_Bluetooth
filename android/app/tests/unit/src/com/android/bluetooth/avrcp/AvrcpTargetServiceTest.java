@@ -28,6 +28,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -168,7 +169,7 @@ public class AvrcpTargetServiceTest {
     }
 
     @Test
-    public void sendVolumeChanged_sharing_updatesBothDevices() {
+    public void sendVolumeChanged_sharing_keepsOtherReceiverVolume() {
         BluetoothDevice second = Mockito.mock(BluetoothDevice.class);
         doReturn(mMockDevice).when(mA2dpService).getActiveDevice();
         doReturn(List.of(mMockDevice, second)).when(mA2dpService).getAudioSharingDevices();
@@ -176,7 +177,7 @@ public class AvrcpTargetServiceTest {
         mService.sendVolumeChanged(10);
 
         verify(mNativeInterface).sendVolumeChanged(mMockDevice, 42);
-        verify(mNativeInterface).sendVolumeChanged(second, 42);
+        verify(mNativeInterface, never()).sendVolumeChanged(eq(second), anyInt());
     }
 
     @Test

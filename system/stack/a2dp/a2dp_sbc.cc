@@ -31,6 +31,7 @@
 #include <com_android_bluetooth_flags.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -86,7 +87,7 @@ void A2DP_SetSbcDualAudioEnabled(bool enabled) { dual_audio_enabled.store(enable
 
 bool A2DP_IsSbcDualAudioEnabled() { return dual_audio_enabled.load(); }
 
-// Both receivers consume the same encoded frames, including the bitpool range.
+/* SBC Source codec capabilities for audio sharing */
 static const tA2DP_SBC_CIE a2dp_sbc_dual_audio_caps = {
         A2DP_SBC_IE_SAMP_FREQ_44,
         A2DP_SBC_IE_CH_MD_JOINT,
@@ -94,9 +95,58 @@ static const tA2DP_SBC_CIE a2dp_sbc_dual_audio_caps = {
         A2DP_SBC_IE_SUBBAND_8,
         A2DP_SBC_IE_ALLOC_MD_L,
         A2DP_SBC_IE_MIN_BITPOOL,
-        35,
+        A2DP_SBC_MAX_BITPOOL,
         BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16,
 };
+
+namespace {
+struct SbcSharingLimits {
+  int min_bitpool = A2DP_SBC_IE_MIN_BITPOOL;
+  int max_bitpool = A2DP_SBC_IE_MAX_BITPOOL;
+  uint16_t mtu = A2DP_SBC_SHARING_MAX_MTU;
+};
+std::mutex sbc_sharing_limits_mutex;
+SbcSharingLimits sbc_sharing_limits;
+}  // namespace
+
+void A2DP_ResetSbcSharingLimits() {
+  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
+  sbc_sharing_limits = SbcSharingLimits();
+}
+
+bool A2DP_NarrowSbcSharingLimits(const uint8_t* p_codec_info, uint16_t peer_mtu) {
+  int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
+  int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
+  if (min_bitpool < 0 || max_bitpool < 0 || peer_mtu == 0) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
+  SbcSharingLimits narrowed = sbc_sharing_limits;
+  narrowed.min_bitpool = std::max(narrowed.min_bitpool, min_bitpool);
+  narrowed.max_bitpool = std::min(narrowed.max_bitpool, max_bitpool);
+  narrowed.mtu = std::min(narrowed.mtu, peer_mtu);
+  if (narrowed.min_bitpool > narrowed.max_bitpool) {
+    return false;
+  }
+  sbc_sharing_limits = narrowed;
+  return true;
+}
+
+bool A2DP_SbcSharingLimitsAccept(const uint8_t* p_codec_info, uint16_t peer_mtu) {
+  int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
+  int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
+  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
+  return min_bitpool >= 0 && max_bitpool >= 0 &&
+         min_bitpool <= sbc_sharing_limits.min_bitpool &&
+         max_bitpool >= sbc_sharing_limits.max_bitpool && peer_mtu >= sbc_sharing_limits.mtu;
+}
+
+void A2DP_GetSbcSharingLimits(int* p_min_bitpool, int* p_max_bitpool, uint16_t* p_mtu) {
+  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
+  *p_min_bitpool = sbc_sharing_limits.min_bitpool;
+  *p_max_bitpool = sbc_sharing_limits.max_bitpool;
+  *p_mtu = sbc_sharing_limits.mtu;
+}
 
 /* SBC Sink codec capabilities */
 static const tA2DP_SBC_CIE a2dp_sbc_sink_caps = {
@@ -473,6 +523,21 @@ bool A2DP_CodecEqualsSbc(const uint8_t* p_codec_info_a, const uint8_t* p_codec_i
          (sbc_cie_a.alloc_method == sbc_cie_b.alloc_method) &&
          (sbc_cie_a.min_bitpool == sbc_cie_b.min_bitpool) &&
          (sbc_cie_a.max_bitpool == sbc_cie_b.max_bitpool);
+}
+
+bool A2DP_SbcSharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b) {
+  tA2DP_SBC_CIE sbc_cie_a;
+  tA2DP_SBC_CIE sbc_cie_b;
+  if (A2DP_GetCodecType(p_codec_info_a) != A2DP_MEDIA_CT_SBC ||
+      A2DP_GetCodecType(p_codec_info_b) != A2DP_MEDIA_CT_SBC ||
+      A2DP_ParseInfoSbc(&sbc_cie_a, p_codec_info_a, true) != A2DP_SUCCESS ||
+      A2DP_ParseInfoSbc(&sbc_cie_b, p_codec_info_b, true) != A2DP_SUCCESS) {
+    return false;
+  }
+  return (sbc_cie_a.samp_freq == sbc_cie_b.samp_freq) && (sbc_cie_a.ch_mode == sbc_cie_b.ch_mode) &&
+         (sbc_cie_a.block_len == sbc_cie_b.block_len) &&
+         (sbc_cie_a.num_subbands == sbc_cie_b.num_subbands) &&
+         (sbc_cie_a.alloc_method == sbc_cie_b.alloc_method);
 }
 
 int A2DP_GetTrackSampleRateSbc(const uint8_t* p_codec_info) {

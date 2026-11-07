@@ -205,6 +205,13 @@ public class AvrcpNativeInterface {
         mAvrcpService.setVolume(volume);
     }
 
+    void deviceVolumeChanged(String bdaddr, int volume) {
+        BluetoothDevice device =
+                mAdapterService.getDeviceFromByte(Util.getBytesFromAddress(bdaddr));
+        d("deviceVolumeChanged: device=" + device + " volume=" + volume);
+        mAvrcpService.handleDeviceVolumeChanged(device, volume);
+    }
+
     /** Request from remote to list supported player settings. */
     void listPlayerSettingsRequest() {
         byte[] settingsArray = new byte[2];

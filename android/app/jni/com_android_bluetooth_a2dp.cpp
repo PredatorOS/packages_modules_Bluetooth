@@ -291,19 +291,22 @@ static std::vector<btav_a2dp_codec_config_t> prepareCodecPreferences(
   return codec_preferences;
 }
 
-static jboolean reconfigureAudioSharing(JNIEnv*, jobject, jboolean enabled) {
+static jint reconfigureAudioSharing(JNIEnv*, jobject, jboolean enabled) {
   std::unique_lock<std::shared_timed_mutex> interface_lock(interface_mutex);
   return btif_av_source_reconfigure_audio_sharing(enabled, &supported_codecs);
 }
 
-static jboolean isSharingCompatible(JNIEnv* env, jobject, jbyteArray address) {
+static jint isSharingCompatible(JNIEnv* env, jobject, jbyteArray address) {
   if (address == nullptr || env->GetArrayLength(address) != RawAddress::kLength) {
-    return false;
+    return kBtifAvSharingIncompatible;
   }
   RawAddress peer;
   env->GetByteArrayRegion(address, 0, RawAddress::kLength,
                           reinterpret_cast<jbyte*>(peer.address.data()));
-  return !env->ExceptionCheck() && btif_av_source_is_sharing_compatible(peer);
+  if (env->ExceptionCheck()) {
+    return kBtifAvSharingIncompatible;
+  }
+  return btif_av_source_is_sharing_compatible(peer);
 }
 
 static void configureDualAudio(JNIEnv*, jobject, jboolean enabled) {
@@ -492,8 +495,8 @@ int register_com_android_bluetooth_a2dp(JNIEnv* env) {
            "[Landroid/bluetooth/BluetoothCodecConfig;)V",
            (void*)initNative},
           {"configureDualAudio", "(Z)V", (void*)configureDualAudio},
-          {"reconfigureAudioSharing", "(Z)Z", (void*)reconfigureAudioSharing},
-          {"isSharingCompatibleNative", "([B)Z", (void*)isSharingCompatible},
+          {"reconfigureAudioSharing", "(Z)I", (void*)reconfigureAudioSharing},
+          {"isSharingCompatibleNative", "([B)I", (void*)isSharingCompatible},
           {"cleanupNative", "()V", (void*)cleanupNative},
           {"getSupportedCodecTypesNative", "()[Landroid/bluetooth/BluetoothCodecType;",
            (void*)getSupportedCodecTypesNative},

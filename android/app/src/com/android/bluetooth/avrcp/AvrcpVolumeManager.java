@@ -34,6 +34,7 @@ import com.android.bluetooth.storage.BluetoothStorageManager;
 import com.android.internal.annotations.VisibleForTesting;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -86,6 +87,9 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
     BluetoothDevice mCurrentDevice = null;
     boolean mAbsoluteVolumeSupported = false;
 
+    private List<BluetoothDevice> mSharingDevices = List.of();
+    private boolean mSharingSoftwareVolume = false;
+
     /**
      * Converts given {@code avrcpVolume} (0 - 127) to equivalent in system volume (0 - {@code
      * mDeviceMaxVolume}).
@@ -128,8 +132,9 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
                         AudioDeviceAttributes.ROLE_OUTPUT,
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
                         device.getAddress());
+        final boolean absoluteVolume = mDeviceMap.get(device) && !mSharingSoftwareVolume;
         final int deviceVolumeBehavior =
-                mDeviceMap.get(device)
+                absoluteVolume
                         ? AudioManager.DEVICE_VOLUME_BEHAVIOR_ABSOLUTE
                         : AudioManager.DEVICE_VOLUME_BEHAVIOR_VARIABLE;
 
@@ -150,7 +155,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
         d("switchVolumeDevice: savedVolume=" + savedVolume);
 
         // If absolute volume for the device is supported, set the volume for the device
-        if (mDeviceMap.get(device)) {
+        if (absoluteVolume) {
             int avrcpVolume = systemToAvrcpVolume(savedVolume);
             mVolumeEventLogger.logd(
                     TAG, "switchVolumeDevice: Updating device volume: avrcpVolume=" + avrcpVolume);
@@ -328,6 +333,83 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
         if (device.equals(mCurrentDevice)) {
             switchVolumeDevice(device);
         }
+        if (mSharingDevices.contains(device)) {
+            updateSharingVolume();
+        }
+    }
+
+    synchronized void setSharingDeviceVolume(
+            @NonNull BluetoothDevice device, int volume, boolean active) {
+        volume = Math.max(0, Math.min(volume, mDeviceMaxVolume));
+        mVolumeEventLogger.logd(
+                TAG,
+                "setSharingDeviceVolume: device=" + device + " volume=" + volume
+                        + " active=" + active);
+        if (ownsSharingVolume(device, active)) {
+            mNativeInterface.sendVolumeChanged(device, systemToAvrcpVolume(volume));
+            storeVolumeForDevice(device, volume);
+            if (active && volume > 0) {
+                // A zero stream volume would mute every receiver.
+                mAudioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0);
+            }
+        } else {
+            mAudioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0);
+        }
+    }
+
+    private boolean ownsSharingVolume(BluetoothDevice device, boolean active) {
+        return getAbsoluteVolumeSupported(device) && (!active || !mSharingSoftwareVolume);
+    }
+
+    synchronized void storeDeviceAvrcpVolume(@NonNull BluetoothDevice device, int avrcpVolume) {
+        storeVolumeForDevice(device, avrcpToSystemVolume(avrcpVolume));
+    }
+
+    synchronized int getSharingDeviceVolume(@NonNull BluetoothDevice device, boolean active) {
+        if (ownsSharingVolume(device, active)) {
+            return getVolume(device, mNewDeviceVolume);
+        }
+        return mAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+    }
+
+    int getDeviceMaxVolume() {
+        return mDeviceMaxVolume;
+    }
+
+    synchronized void audioSharingChanged(@NonNull List<BluetoothDevice> devices) {
+        d("audioSharingChanged: devices=" + devices);
+        mSharingDevices = List.copyOf(devices);
+        updateSharingVolume();
+    }
+
+    private void updateSharingVolume() {
+        boolean softwareVolume =
+                mSharingDevices.size() > 1
+                        && mSharingDevices.stream()
+                                .anyMatch(device -> !getAbsoluteVolumeSupported(device));
+        if (softwareVolume == mSharingSoftwareVolume) {
+            return;
+        }
+        mSharingSoftwareVolume = softwareVolume;
+        mVolumeEventLogger.logd(
+                TAG, "updateSharingVolume: system attenuation=" + softwareVolume);
+        int systemVolume =
+                mCurrentDevice != null ? getVolume(mCurrentDevice, mNewDeviceVolume) : -1;
+        for (BluetoothDevice device : mSharingDevices) {
+            if (getAbsoluteVolumeSupported(device) && !device.equals(mCurrentDevice)) {
+                int avrcpVolume =
+                        softwareVolume || systemVolume < 0
+                                ? AVRCP_MAX_VOL
+                                : systemToAvrcpVolume(systemVolume);
+                mNativeInterface.sendVolumeChanged(device, avrcpVolume);
+            }
+        }
+        if (mCurrentDevice != null && mDeviceMap.containsKey(mCurrentDevice)) {
+            if (softwareVolume && mDeviceMap.get(mCurrentDevice)) {
+                mNativeInterface.sendVolumeChanged(mCurrentDevice, AVRCP_MAX_VOL);
+            }
+            switchVolumeDevice(mCurrentDevice);
+        }
     }
 
     /**
@@ -353,6 +435,9 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
     synchronized void deviceDisconnected(@NonNull BluetoothDevice device) {
         d("deviceDisconnected: device=" + device);
         mDeviceMap.remove(device);
+        if (mSharingDevices.contains(device)) {
+            updateSharingVolume();
+        }
     }
 
     /** Cleans up and unregisters any registered callbacks. */

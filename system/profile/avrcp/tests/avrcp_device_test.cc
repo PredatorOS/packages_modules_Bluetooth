@@ -1419,6 +1419,36 @@ TEST_F(AvrcpDeviceTest, sharedPeerPauseReachesCurrentPlayer) {
   SendMessage(1, packet);
 }
 
+TEST_F(AvrcpDeviceTest, sharedPeerVolumeChangeStaysLocal) {
+  MockMediaInterface interface;
+  NiceMock<MockA2dpInterface> a2dp_interface;
+  MockVolumeInterface vol_interface;
+  test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
+  EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(RawAddress::kEmpty));
+  EXPECT_CALL(a2dp_interface, is_peer_in_audio_sharing(test_device->GetAddress()))
+          .WillRepeatedly(Return(true));
+
+  auto reg_notif = RegisterNotificationRequestBuilder::MakeBuilder(Event::VOLUME_CHANGED, 0);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(reg_notif)))).Times(1);
+  test_device->RegisterVolumeChanged();
+
+  EXPECT_CALL(vol_interface, DeviceConnected(test_device->GetAddress(), _))
+          .Times(1)
+          .WillOnce(WithArg<1>([&](auto cb) { std::move(cb).Run(0x30); }));
+  auto set_vol = SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x30);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(set_vol)))).Times(1);
+  auto response = TestAvrcpPacket::Make(interim_volume_changed_notification);
+  SendMessage(1, response);
+
+  EXPECT_CALL(vol_interface, SetVolume(_)).Times(0);
+  auto reg_notif2 = RegisterNotificationRequestBuilder::MakeBuilder(Event::VOLUME_CHANGED, 0);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(reg_notif2)))).Times(1);
+  response = TestAvrcpPacket::Make(changed_volume_changed_notification);
+  SendMessage(1, response);
+  response = TestAvrcpPacket::Make(interim_volume_changed_notification);
+  SendMessage(1, response);
+}
+
 TEST_F(AvrcpDeviceTest, mediaKeyActiveDeviceTest) {
   MockMediaInterface interface;
   NiceMock<MockA2dpInterface> a2dp_interface;

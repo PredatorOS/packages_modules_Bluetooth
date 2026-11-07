@@ -243,7 +243,8 @@ public class A2dpServiceTest {
         doReturn(second).when(mAdapterService).getRemoteDevice(second.getAddress());
         doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
                 .getProfileConnectionPolicy(second, BluetoothProfile.A2DP);
-        doReturn(true).when(mMockNativeInterface).reconfigureAudioSharing(true);
+        doReturn(A2dpNativeInterface.SHARING_RECONFIGURED)
+                .when(mMockNativeInterface).reconfigureAudioSharing(true);
         doReturn(true).when(mMockNativeInterface).connectA2dp(any());
         mA2dpService.handleAudioSharingRequest(List.of(mDevice.getAddress(), second.getAddress()));
         dispatchAtLeastOneMessage();
@@ -259,7 +260,8 @@ public class A2dpServiceTest {
         doReturn(second).when(mAdapterService).getRemoteDevice(second.getAddress());
         doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
                 .getProfileConnectionPolicy(second, BluetoothProfile.A2DP);
-        doReturn(true).when(mMockNativeInterface).reconfigureAudioSharing(true);
+        doReturn(A2dpNativeInterface.SHARING_RECONFIGURED)
+                .when(mMockNativeInterface).reconfigureAudioSharing(true);
         mA2dpService.handleAudioSharingRequest(List.of(mDevice.getAddress(), second.getAddress()));
         verify(mMockNativeInterface, never()).reconfigureAudioSharing(anyBoolean());
         dispatchAtLeastOneMessage();
@@ -268,6 +270,48 @@ public class A2dpServiceTest {
         mA2dpService.onConnectionStateChangedFromNative(mDevice, STATE_DISCONNECTED, 0);
         dispatchAtLeastOneMessage();
         verify(mMockNativeInterface).reconfigureAudioSharing(true);
+    }
+
+    @Test
+    public void audioSharingRetriesWhileNativeMediaLinksAreClosing() {
+        BluetoothDevice second = getTestDevice(6);
+        doReturn(mDevice).when(mAdapterService).getRemoteDevice(mDevice.getAddress());
+        doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
+                .getProfileConnectionPolicy(mDevice, BluetoothProfile.A2DP);
+        doReturn(second).when(mAdapterService).getRemoteDevice(second.getAddress());
+        doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
+                .getProfileConnectionPolicy(second, BluetoothProfile.A2DP);
+        doReturn(A2dpNativeInterface.SHARING_RECONFIGURE_BUSY,
+                        A2dpNativeInterface.SHARING_RECONFIGURED)
+                .when(mMockNativeInterface).reconfigureAudioSharing(true);
+        doReturn(true).when(mMockNativeInterface).connectA2dp(any());
+        mA2dpService.handleAudioSharingRequest(List.of(mDevice.getAddress(), second.getAddress()));
+        verify(mMockNativeInterface).reconfigureAudioSharing(true);
+        verify(mMockNativeInterface, never()).connectA2dp(any());
+
+        moveTimeForward(1000);
+        mLooper.dispatchAll();
+        verify(mMockNativeInterface, times(2)).reconfigureAudioSharing(true);
+        verify(mMockNativeInterface).connectA2dp(mDevice);
+        verify(mMockNativeInterface).connectA2dp(second);
+    }
+
+    @Test
+    public void audioSharingKeepsActiveDeviceWhileConnectingReceivers() {
+        BluetoothDevice second = getTestDevice(6);
+        doReturn(mDevice).when(mAdapterService).getRemoteDevice(mDevice.getAddress());
+        doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
+                .getProfileConnectionPolicy(mDevice, BluetoothProfile.A2DP);
+        doReturn(second).when(mAdapterService).getRemoteDevice(second.getAddress());
+        doReturn(CONNECTION_POLICY_ALLOWED).when(mAdapterService)
+                .getProfileConnectionPolicy(second, BluetoothProfile.A2DP);
+        doReturn(A2dpNativeInterface.SHARING_RECONFIGURED)
+                .when(mMockNativeInterface).reconfigureAudioSharing(true);
+        doReturn(true).when(mMockNativeInterface).connectA2dp(any());
+        mA2dpService.handleAudioSharingRequest(List.of(mDevice.getAddress(), second.getAddress()));
+        mLooper.dispatchAll();
+        assertThat(mA2dpService.setActiveDevice(second)).isFalse();
+        verify(mMockNativeInterface, never()).setActiveDevice(second);
     }
 
     /** Test get priority for BluetoothDevice */

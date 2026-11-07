@@ -834,7 +834,7 @@ TEST_F(StackA2dpTest, dual_audio_source_capabilities_and_reset) {
   EXPECT_EQ(config.codec_info[4],
             A2DP_SBC_IE_BLOCKS_16 | A2DP_SBC_IE_SUBBAND_8 | A2DP_SBC_IE_ALLOC_MD_L);
   EXPECT_EQ(config.codec_info[5], 2);
-  EXPECT_EQ(config.codec_info[6], 35);
+  EXPECT_EQ(config.codec_info[6], 53);
 
   // Receiving SBC on this device is unaffected by source sharing.
   ASSERT_TRUE(A2DP_InitCodecConfig(BTAV_A2DP_CODEC_INDEX_SINK_SBC, &config));
@@ -856,7 +856,7 @@ TEST_F(A2dpCodecConfigTest, dual_audio_negotiates_identical_frames_for_different
   uint8_t second_caps[AVDT_CODEC_SIZE]{};
   memcpy(first_caps, codec_info_sbc_sink_capability, codec_info_sbc_sink_capability[0] + 1);
   memcpy(second_caps, first_caps, sizeof(second_caps));
-  first_caps[6] = 53;
+  first_caps[6] = 40;
   second_caps[6] = 250;
   uint8_t first_config[AVDT_CODEC_SIZE]{};
   uint8_t second_config[AVDT_CODEC_SIZE]{};
@@ -866,8 +866,25 @@ TEST_F(A2dpCodecConfigTest, dual_audio_negotiates_identical_frames_for_different
   ASSERT_TRUE(second.init());
   ASSERT_TRUE(first.setCodecConfig(first_caps, true, first_config, true));
   ASSERT_TRUE(second.setCodecConfig(second_caps, true, second_config, true));
-  EXPECT_TRUE(A2DP_CodecEqualsSbc(first_config, second_config));
-  EXPECT_EQ(first_config[6], 35);
+  EXPECT_TRUE(A2DP_SbcSharingFormatEquals(first_config, second_config));
+  EXPECT_FALSE(A2DP_CodecEqualsSbc(first_config, second_config));
+  EXPECT_EQ(first_config[6], 40);
+  EXPECT_EQ(second_config[6], 53);
+
+  A2DP_ResetSbcSharingLimits();
+  ASSERT_TRUE(A2DP_NarrowSbcSharingLimits(second_config, 895));
+  ASSERT_TRUE(A2DP_NarrowSbcSharingLimits(first_config, 672));
+  int min_bitpool;
+  int max_bitpool;
+  uint16_t mtu;
+  A2DP_GetSbcSharingLimits(&min_bitpool, &max_bitpool, &mtu);
+  EXPECT_EQ(min_bitpool, 2);
+  EXPECT_EQ(max_bitpool, 40);
+  EXPECT_EQ(mtu, A2DP_SBC_SHARING_MAX_MTU);
+  EXPECT_TRUE(A2DP_SbcSharingLimitsAccept(first_config, 672));
+  EXPECT_TRUE(A2DP_SbcSharingLimitsAccept(second_config, 895));
+  EXPECT_FALSE(A2DP_SbcSharingLimitsAccept(second_config, 500));
+  A2DP_ResetSbcSharingLimits();
 
   // A receiver that cannot decode the shared channel mode must not receive it.
   second_caps[3] = A2DP_SBC_IE_SAMP_FREQ_44 | A2DP_SBC_IE_CH_MD_MONO;

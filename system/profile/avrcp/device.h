@@ -115,6 +115,11 @@ public:
   bool IsActive() const;
 
   /**
+   * Returns true if volume changes of this device apply to the system volume.
+   */
+  bool OwnsSystemVolume() const;
+
+  /**
    * Returns true if passthrough PLAY is pending.
    */
   bool IsPendingPlay();

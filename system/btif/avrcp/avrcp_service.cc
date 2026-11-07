@@ -330,6 +330,11 @@ public:
             base::BindOnce(&VolumeInterface::SetVolume, base::Unretained(wrapped_), volume));
   }
 
+  void DeviceVolumeChanged(const RawAddress& bdaddr, int8_t volume) override {
+    do_in_jni_thread(base::BindOnce(&VolumeInterface::DeviceVolumeChanged,
+                                    base::Unretained(wrapped_), bdaddr, volume));
+  }
+
 private:
   VolumeInterface* wrapped_;
 };

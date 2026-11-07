@@ -1885,6 +1885,11 @@ public class RemoteDevices {
                     mHandler.removeMessages(MESSAGE_SERVICE_DISCOVERY_TIMEOUT, device);
                 }
                 mAdapterService.notifyAclDisconnected(device, transport);
+                if (transport == TRANSPORT_BREDR) {
+                    mAdapterService
+                            .getA2dpService()
+                            .ifPresent(a2dp -> a2dp.onClassicAclDisconnected(device, hciReason));
+                }
                 intent = new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED);
                 intent.putExtra(BluetoothDevice.EXTRA_TRANSPORT, transport);
             } else if (state == State.BLE_ON || state == State.BLE_TURNING_OFF) {

@@ -172,6 +172,9 @@ public:
 
   virtual void SetVolume(int8_t volume) = 0;
 
+  // Volume of a device not following the system volume, e.g. an audio sharing receiver.
+  virtual void DeviceVolumeChanged(const RawAddress& /* bdaddr */, int8_t /* volume */) {}
+
   virtual ~VolumeInterface() = default;
 };
 

@@ -30,11 +30,20 @@
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
-constexpr uint16_t A2DP_SBC_DUAL_AUDIO_MTU = 323;
+// Maximum audio sharing MTU for 2 Mbps EDR receivers.
+constexpr uint16_t A2DP_SBC_SHARING_MAX_MTU = 663;
 
 // Configure only while the A2DP source is stopped, before codec initialization.
 void A2DP_SetSbcDualAudioEnabled(bool enabled);
 bool A2DP_IsSbcDualAudioEnabled();
+
+// Encoder limits shared by all audio sharing receivers.
+void A2DP_ResetSbcSharingLimits();
+bool A2DP_NarrowSbcSharingLimits(const uint8_t* p_codec_info, uint16_t peer_mtu);
+bool A2DP_SbcSharingLimitsAccept(const uint8_t* p_codec_info, uint16_t peer_mtu);
+void A2DP_GetSbcSharingLimits(int* p_min_bitpool, int* p_max_bitpool, uint16_t* p_mtu);
+// Compares SBC codec info ignoring the bitpool range.
+bool A2DP_SbcSharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b);
 
 class A2dpCodecConfigSbcBase : public A2dpCodecConfig {
 protected:

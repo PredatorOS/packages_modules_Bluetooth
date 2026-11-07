@@ -1034,7 +1034,7 @@ void bta_av_dup_audio_buf(tBTA_AV_SCB* p_scb, BT_HDR* p_buf) {
     }
 
     if (A2DP_IsSbcDualAudioEnabled() &&
-        (!A2DP_CodecEqualsSbc(p_scb->cfg.codec_info, p_scbi->cfg.codec_info) ||
+        (!A2DP_SbcSharingFormatEquals(p_scb->cfg.codec_info, p_scbi->cfg.codec_info) ||
          p_scb->cfg.num_protect != p_scbi->cfg.num_protect)) {
       continue;
     }

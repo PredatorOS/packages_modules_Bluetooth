@@ -826,9 +826,14 @@ void BtaAvCo::GetPeerEncoderParameters(const RawAddress& peer_address,
       min_mtu = p_peer->mtu;
     }
   }
-  // Keep the shared encoder safe for receivers joining after playback starts.
-  p_peer_params->peer_mtu =
-          A2DP_IsSbcDualAudioEnabled() ? std::min(min_mtu, A2DP_SBC_DUAL_AUDIO_MTU) : min_mtu;
+  if (A2DP_IsSbcDualAudioEnabled()) {
+    int sharing_min_bitpool;
+    int sharing_max_bitpool;
+    uint16_t sharing_mtu;
+    A2DP_GetSbcSharingLimits(&sharing_min_bitpool, &sharing_max_bitpool, &sharing_mtu);
+    min_mtu = std::min(min_mtu, sharing_mtu);
+  }
+  p_peer_params->peer_mtu = min_mtu;
   p_peer_params->is_peer_edr = btif_av_is_peer_edr(peer_address, A2dpType::kSource);
   p_peer_params->peer_supports_3mbps = btif_av_peer_supports_3mbps(peer_address, A2dpType::kSource);
   log::debug("peer_address={} peer_mtu={} is_peer_edr={} peer_supports_3mbps={}", peer_address,
