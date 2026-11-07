@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstdint>
 #include <mutex>
 #include <sstream>
@@ -43,6 +44,7 @@
 #include "hardware/bt_av.h"
 #include "internal_include/bt_trace.h"
 #include "osi/include/properties.h"
+#include "stack/include/a2dp_aac.h"
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
 #include "stack/include/a2dp_constants.h"
@@ -100,52 +102,82 @@ static const tA2DP_SBC_CIE a2dp_sbc_dual_audio_caps = {
 };
 
 namespace {
-struct SbcSharingLimits {
-  int min_bitpool = A2DP_SBC_IE_MIN_BITPOOL;
-  int max_bitpool = A2DP_SBC_IE_MAX_BITPOOL;
-  uint16_t mtu = A2DP_SBC_SHARING_MAX_MTU;
-};
-std::mutex sbc_sharing_limits_mutex;
-SbcSharingLimits sbc_sharing_limits;
+constexpr tA2DP_SHARING_LIMITS kUnrestrictedSharingLimits = {
+        A2DP_SBC_IE_MIN_BITPOOL, A2DP_SBC_IE_MAX_BITPOOL, INT_MAX, A2DP_SHARING_MAX_MTU_3MBPS};
+std::mutex sharing_limits_mutex;
+tA2DP_SHARING_LIMITS sharing_limits = kUnrestrictedSharingLimits;
+
+uint16_t SharingPacketLimit(uint16_t peer_mtu, bool peer_supports_3mbps) {
+  return peer_supports_3mbps ? peer_mtu : std::min(peer_mtu, A2DP_SBC_SHARING_MAX_MTU);
+}
 }  // namespace
 
-void A2DP_ResetSbcSharingLimits() {
-  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
-  sbc_sharing_limits = SbcSharingLimits();
+void A2DP_ResetSharingLimits() {
+  std::lock_guard<std::mutex> lock(sharing_limits_mutex);
+  sharing_limits = kUnrestrictedSharingLimits;
 }
 
-bool A2DP_NarrowSbcSharingLimits(const uint8_t* p_codec_info, uint16_t peer_mtu) {
-  int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
-  int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
-  if (min_bitpool < 0 || max_bitpool < 0 || peer_mtu == 0) {
+bool A2DP_NarrowSharingLimits(const uint8_t* p_codec_info, uint16_t peer_mtu,
+                              bool peer_supports_3mbps) {
+  if (peer_mtu == 0) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
-  SbcSharingLimits narrowed = sbc_sharing_limits;
-  narrowed.min_bitpool = std::max(narrowed.min_bitpool, min_bitpool);
-  narrowed.max_bitpool = std::min(narrowed.max_bitpool, max_bitpool);
-  narrowed.mtu = std::min(narrowed.mtu, peer_mtu);
-  if (narrowed.min_bitpool > narrowed.max_bitpool) {
-    return false;
+  std::lock_guard<std::mutex> lock(sharing_limits_mutex);
+  tA2DP_SHARING_LIMITS narrowed = sharing_limits;
+  switch (A2DP_GetCodecType(p_codec_info)) {
+    case A2DP_MEDIA_CT_SBC: {
+      int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
+      int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
+      if (min_bitpool < 0 || max_bitpool < 0) {
+        return false;
+      }
+      narrowed.min_bitpool = std::max(narrowed.min_bitpool, min_bitpool);
+      narrowed.max_bitpool = std::min(narrowed.max_bitpool, max_bitpool);
+      if (narrowed.min_bitpool > narrowed.max_bitpool) {
+        return false;
+      }
+      break;
+    }
+    case A2DP_MEDIA_CT_AAC: {
+      int bitrate = A2DP_GetBitRateAac(p_codec_info);
+      if (bitrate <= 0) {
+        return false;
+      }
+      narrowed.max_bitrate = std::min(narrowed.max_bitrate, bitrate);
+      break;
+    }
+    default:
+      return false;
   }
-  sbc_sharing_limits = narrowed;
+  narrowed.mtu = std::min(narrowed.mtu, SharingPacketLimit(peer_mtu, peer_supports_3mbps));
+  sharing_limits = narrowed;
   return true;
 }
 
-bool A2DP_SbcSharingLimitsAccept(const uint8_t* p_codec_info, uint16_t peer_mtu) {
-  int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
-  int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
-  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
-  return min_bitpool >= 0 && max_bitpool >= 0 &&
-         min_bitpool <= sbc_sharing_limits.min_bitpool &&
-         max_bitpool >= sbc_sharing_limits.max_bitpool && peer_mtu >= sbc_sharing_limits.mtu;
+bool A2DP_SharingLimitsAccept(const uint8_t* p_codec_info, uint16_t peer_mtu,
+                              bool peer_supports_3mbps) {
+  std::lock_guard<std::mutex> lock(sharing_limits_mutex);
+  if (SharingPacketLimit(peer_mtu, peer_supports_3mbps) < sharing_limits.mtu) {
+    return false;
+  }
+  switch (A2DP_GetCodecType(p_codec_info)) {
+    case A2DP_MEDIA_CT_SBC: {
+      int min_bitpool = A2DP_GetMinBitpoolSbc(p_codec_info);
+      int max_bitpool = A2DP_GetMaxBitpoolSbc(p_codec_info);
+      return min_bitpool >= 0 && max_bitpool >= 0 &&
+             min_bitpool <= sharing_limits.min_bitpool &&
+             max_bitpool >= sharing_limits.max_bitpool;
+    }
+    case A2DP_MEDIA_CT_AAC:
+      return A2DP_GetBitRateAac(p_codec_info) >= sharing_limits.max_bitrate;
+    default:
+      return false;
+  }
 }
 
-void A2DP_GetSbcSharingLimits(int* p_min_bitpool, int* p_max_bitpool, uint16_t* p_mtu) {
-  std::lock_guard<std::mutex> lock(sbc_sharing_limits_mutex);
-  *p_min_bitpool = sbc_sharing_limits.min_bitpool;
-  *p_max_bitpool = sbc_sharing_limits.max_bitpool;
-  *p_mtu = sbc_sharing_limits.mtu;
+tA2DP_SHARING_LIMITS A2DP_GetSharingLimits() {
+  std::lock_guard<std::mutex> lock(sharing_limits_mutex);
+  return sharing_limits;
 }
 
 /* SBC Sink codec capabilities */
@@ -525,7 +557,10 @@ bool A2DP_CodecEqualsSbc(const uint8_t* p_codec_info_a, const uint8_t* p_codec_i
          (sbc_cie_a.max_bitpool == sbc_cie_b.max_bitpool);
 }
 
-bool A2DP_SbcSharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b) {
+bool A2DP_SharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b) {
+  if (A2DP_GetCodecType(p_codec_info_a) == A2DP_MEDIA_CT_AAC) {
+    return A2DP_AacSharingFormatEquals(p_codec_info_a, p_codec_info_b);
+  }
   tA2DP_SBC_CIE sbc_cie_a;
   tA2DP_SBC_CIE sbc_cie_b;
   if (A2DP_GetCodecType(p_codec_info_a) != A2DP_MEDIA_CT_SBC ||

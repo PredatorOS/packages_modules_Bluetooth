@@ -39,6 +39,7 @@ class A2dpNativeInterface(
         const val SHARING_COMPATIBLE = 0
         const val SHARING_NOT_READY = 1
         const val SHARING_INCOMPATIBLE = 2
+        const val SHARING_CODEC_MISMATCH = 3
     }
     /**
      * Initializes the native interface.

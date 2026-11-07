@@ -34,6 +34,7 @@
 #include "stack/include/a2dp_aac.h"
 #include "stack/include/a2dp_aac_constants.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_sbc.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
@@ -268,6 +269,9 @@ static void a2dp_aac_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_
   // Calculate the bit rate from MTU and sampling frequency
   aac_peak_bit_rate = A2DP_ComputeMaxBitRateAac(p_codec_info, a2dp_aac_encoder_cb.TxAaMtuSize);
   aac_param_value = std::min(aac_param_value, aac_peak_bit_rate);
+  if (A2DP_IsSbcDualAudioEnabled()) {
+    aac_param_value = std::min(aac_param_value, A2DP_GetSharingLimits().max_bitrate);
+  }
   log::info("MTU = {} Sampling Frequency = {} Bit Rate = {}", a2dp_aac_encoder_cb.TxAaMtuSize,
             aac_sampling_freq, aac_param_value);
   if (aac_param_value == -1) {

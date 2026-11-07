@@ -827,11 +827,7 @@ void BtaAvCo::GetPeerEncoderParameters(const RawAddress& peer_address,
     }
   }
   if (A2DP_IsSbcDualAudioEnabled()) {
-    int sharing_min_bitpool;
-    int sharing_max_bitpool;
-    uint16_t sharing_mtu;
-    A2DP_GetSbcSharingLimits(&sharing_min_bitpool, &sharing_max_bitpool, &sharing_mtu);
-    min_mtu = std::min(min_mtu, sharing_mtu);
+    min_mtu = std::min(min_mtu, A2DP_GetSharingLimits().mtu);
   }
   p_peer_params->peer_mtu = min_mtu;
   p_peer_params->is_peer_edr = btif_av_is_peer_edr(peer_address, A2dpType::kSource);

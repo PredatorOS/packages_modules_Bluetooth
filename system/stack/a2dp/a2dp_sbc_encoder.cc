@@ -174,13 +174,10 @@ static void a2dp_sbc_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_
     return;
   }
   if (A2DP_IsSbcDualAudioEnabled()) {
-    int sharing_min_bitpool;
-    int sharing_max_bitpool;
-    uint16_t sharing_mtu;
-    A2DP_GetSbcSharingLimits(&sharing_min_bitpool, &sharing_max_bitpool, &sharing_mtu);
-    if (sharing_min_bitpool <= max_bitpool && sharing_max_bitpool >= min_bitpool) {
-      min_bitpool = std::max(min_bitpool, sharing_min_bitpool);
-      max_bitpool = std::min(max_bitpool, sharing_max_bitpool);
+    const tA2DP_SHARING_LIMITS limits = A2DP_GetSharingLimits();
+    if (limits.min_bitpool <= max_bitpool && limits.max_bitpool >= min_bitpool) {
+      min_bitpool = std::max(min_bitpool, limits.min_bitpool);
+      max_bitpool = std::min(max_bitpool, limits.max_bitpool);
     }
   }
 

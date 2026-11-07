@@ -106,6 +106,9 @@ bool A2DP_CodecTypeEqualsAac(const uint8_t* p_codec_info_a, const uint8_t* p_cod
 // If the codec type is not AAC, the return value is false.
 bool A2DP_CodecEqualsAac(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b);
 
+// Compares AAC codec info ignoring the bit rate.
+bool A2DP_AacSharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b);
+
 // Gets the track sample rate value for the A2DP AAC codec.
 // |p_codec_info| is a pointer to the AAC codec_info to decode.
 // Returns the track sample rate on success, or -1 if |p_codec_info|

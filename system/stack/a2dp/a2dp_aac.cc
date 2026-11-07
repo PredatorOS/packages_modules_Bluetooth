@@ -45,6 +45,7 @@
 #include "stack/include/a2dp_api.h"
 #include "stack/include/a2dp_codec_api.h"
 #include "stack/include/a2dp_constants.h"
+#include "stack/include/a2dp_sbc.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 
@@ -87,6 +88,17 @@ static const tA2DP_AAC_CIE a2dp_aac_vbr_source_caps = {
         A2DP_AAC_DEFAULT_BITRATE,
         // bits_per_sample
         BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16};
+
+/* AAC Source codec capabilities for audio sharing */
+#define A2DP_AAC_SHARING_BITRATE 256000
+static const tA2DP_AAC_CIE a2dp_aac_sharing_source_caps = {
+        A2DP_AAC_OBJECT_TYPE_MPEG2_LC,        // objectType
+        A2DP_AAC_SAMPLING_FREQ_44100,         // sampleRate
+        A2DP_AAC_CHANNEL_MODE_STEREO,         // channelMode
+        A2DP_AAC_VARIABLE_BIT_RATE_DISABLED,  // variableBitRateSupport
+        A2DP_AAC_SHARING_BITRATE,             // bitRate
+        BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16    // bits_per_sample
+};
 
 /* AAC Sink codec capabilities */
 static const tA2DP_AAC_CIE a2dp_aac_sink_caps = {
@@ -358,6 +370,21 @@ bool A2DP_CodecEqualsAac(const uint8_t* p_codec_info_a, const uint8_t* p_codec_i
          (aac_cie_a.channelMode == aac_cie_b.channelMode) &&
          (aac_cie_a.variableBitRateSupport == aac_cie_b.variableBitRateSupport) &&
          (aac_cie_a.bitRate == aac_cie_b.bitRate);
+}
+
+bool A2DP_AacSharingFormatEquals(const uint8_t* p_codec_info_a, const uint8_t* p_codec_info_b) {
+  tA2DP_AAC_CIE aac_cie_a;
+  tA2DP_AAC_CIE aac_cie_b;
+  if (A2DP_GetCodecType(p_codec_info_a) != A2DP_MEDIA_CT_AAC ||
+      A2DP_GetCodecType(p_codec_info_b) != A2DP_MEDIA_CT_AAC ||
+      A2DP_ParseInfoAac(&aac_cie_a, p_codec_info_a, true) != A2DP_SUCCESS ||
+      A2DP_ParseInfoAac(&aac_cie_b, p_codec_info_b, true) != A2DP_SUCCESS) {
+    return false;
+  }
+  return (aac_cie_a.objectType == aac_cie_b.objectType) &&
+         (aac_cie_a.sampleRate == aac_cie_b.sampleRate) &&
+         (aac_cie_a.channelMode == aac_cie_b.channelMode) &&
+         (aac_cie_a.variableBitRateSupport == aac_cie_b.variableBitRateSupport);
 }
 
 int A2DP_GetTrackSampleRateAac(const uint8_t* p_codec_info) {
@@ -673,9 +700,13 @@ static void aac_source_caps_initialize() {
   aac_source_caps_configured = true;
 }
 
-bool A2DP_InitCodecConfigAac(AvdtpSepConfig* p_cfg) {
+static const tA2DP_AAC_CIE* aac_active_source_caps() {
   aac_source_caps_initialize();
-  return A2DP_BuildInfoAac(AVDT_MEDIA_TYPE_AUDIO, &a2dp_aac_source_caps, p_cfg->codec_info);
+  return A2DP_IsSbcDualAudioEnabled() ? &a2dp_aac_sharing_source_caps : &a2dp_aac_source_caps;
+}
+
+bool A2DP_InitCodecConfigAac(AvdtpSepConfig* p_cfg) {
+  return A2DP_BuildInfoAac(AVDT_MEDIA_TYPE_AUDIO, aac_active_source_caps(), p_cfg->codec_info);
 }
 
 bool A2DP_InitCodecConfigAacSink(AvdtpSepConfig* p_cfg) {
@@ -926,7 +957,8 @@ tA2DP_STATUS A2dpCodecConfigAacBase::setCodecConfig(const uint8_t* p_peer_codec_
   uint8_t channelMode;
   uint16_t sampleRate;
   btav_a2dp_codec_bits_per_sample_t bits_per_sample;
-  const tA2DP_AAC_CIE* p_a2dp_aac_caps = (is_source_) ? &a2dp_aac_source_caps : &a2dp_aac_sink_caps;
+  const tA2DP_AAC_CIE* p_a2dp_aac_caps =
+          (is_source_) ? aac_active_source_caps() : &a2dp_aac_sink_caps;
 
   // Save the internal state
   btav_a2dp_codec_config_t saved_codec_config = codec_config_;
@@ -1288,7 +1320,8 @@ bool A2dpCodecConfigAacBase::setPeerCodecCapabilities(const uint8_t* p_peer_code
   uint8_t channelMode;
   uint16_t sampleRate;
   uint8_t variableBitRateSupport;
-  const tA2DP_AAC_CIE* p_a2dp_aac_caps = (is_source_) ? &a2dp_aac_source_caps : &a2dp_aac_sink_caps;
+  const tA2DP_AAC_CIE* p_a2dp_aac_caps =
+          (is_source_) ? aac_active_source_caps() : &a2dp_aac_sink_caps;
 
   // Save the internal state
   btav_a2dp_codec_config_t saved_codec_selectable_capability = codec_selectable_capability_;

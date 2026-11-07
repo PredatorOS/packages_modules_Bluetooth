@@ -78,6 +78,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -174,6 +175,7 @@ public class A2dpService extends ConnectableProfile {
     private final Map<BluetoothDevice, Integer> mSharingConnectAttempts = new HashMap<>();
     private final Map<BluetoothDevice, Long> mSharingNextConnect = new HashMap<>();
     private final Map<BluetoothDevice, Integer> mSharingCompatibility = new HashMap<>();
+    private final Set<BluetoothDevice> mSharingSbcRequested = new HashSet<>();
     private final Set<BluetoothDevice> mSharingQuietDevices = ConcurrentHashMap.newKeySet();
     private final Runnable mSharingTimeout = this::failAudioSharing;
     private final Runnable mSharingRetry = this::advanceAudioSharing;
@@ -865,7 +867,9 @@ public class A2dpService extends ConnectableProfile {
      */
     public void setCodecConfigPreference(BluetoothDevice device, BluetoothCodecConfig codecConfig) {
         Log.d(TAG, "setCodecConfigPreference(" + device + "): " + Objects.toString(codecConfig));
-        if (mSharingMode && codecConfig.getCodecType() != BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC) {
+        if (mSharingMode
+                && codecConfig.getCodecType() != BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC
+                && codecConfig.getCodecType() != BluetoothCodecConfig.SOURCE_CODEC_TYPE_AAC) {
             return;
         }
         if (device == null) {
@@ -1124,7 +1128,7 @@ public class A2dpService extends ConnectableProfile {
             }
         }
         mHandler.post(() -> {
-            mSharingCompatibility.remove(device);
+            mSharingCompatibility.clear();
             advanceAudioSharing();
         });
     }
@@ -1705,6 +1709,7 @@ public class A2dpService extends ConnectableProfile {
         mSharingConnectAttempts.clear();
         mSharingNextConnect.clear();
         mSharingCompatibility.clear();
+        mSharingSbcRequested.clear();
         mHandler.removeCallbacks(mSharingRetry);
         mHandler.removeCallbacks(mSharingTimeout);
         mHandler.postDelayed(mSharingTimeout, SHARING_TIMEOUT_MS);
@@ -1827,6 +1832,11 @@ public class A2dpService extends ConnectableProfile {
                     scheduleAudioSharingRetry(SHARING_RETRY_MS);
                     return;
                 }
+                if (compatibility == A2dpNativeInterface.SHARING_CODEC_MISMATCH) {
+                    requestAudioSharingSbc();
+                    scheduleAudioSharingRetry(1000);
+                    return;
+                }
                 mSharingCompatibility.put(device, compatibility);
                 if (compatibility != A2dpNativeInterface.SHARING_COMPATIBLE) {
                     Log.w(TAG, "Audio sharing: " + device + " cannot decode the shared stream");
@@ -1848,6 +1858,23 @@ public class A2dpService extends ConnectableProfile {
         keepAudioSharingCallDevice(mSharingCallDevice);
         restoreAudioSharingDevices();
         notifyAudioSharingDevicesChanged();
+    }
+
+    private void requestAudioSharingSbc() {
+        BluetoothCodecConfig sbc = new BluetoothCodecConfig.Builder()
+                .setCodecType(BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC)
+                .setCodecPriority(BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST)
+                .build();
+        for (BluetoothDevice device : mSharingTargets) {
+            BluetoothCodecStatus status = getCodecStatus(device);
+            if (status != null && status.getCodecConfig() != null
+                    && status.getCodecConfig().getCodecType()
+                            != BluetoothCodecConfig.SOURCE_CODEC_TYPE_SBC
+                    && mSharingSbcRequested.add(device)) {
+                Log.i(TAG, "Audio sharing: switching " + device + " to SBC for the other receiver");
+                setCodecConfigPreference(device, sbc);
+            }
+        }
     }
 
     private void dropAudioSharingTarget(BluetoothDevice device) {
@@ -2106,6 +2133,11 @@ public class A2dpService extends ConnectableProfile {
             state.put("sharing", mSharingMode);
             BluetoothDevice active = getActiveDevice();
             state.put("active", active != null ? active.getAddress() : "");
+            BluetoothCodecStatus activeCodec = active != null ? getCodecStatus(active) : null;
+            if (mSharingMode && activeCodec != null && activeCodec.getCodecConfig() != null) {
+                state.put("codec", activeCodec.getCodecConfig().getCodecType()
+                        == BluetoothCodecConfig.SOURCE_CODEC_TYPE_AAC ? "AAC" : "SBC");
+            }
             List<BluetoothDevice> sharing = getAudioSharingDevices();
             final var avrcpTarget = getAdapterService().getAvrcpTargetService();
             if (!sharing.isEmpty() && avrcpTarget.isPresent()) {

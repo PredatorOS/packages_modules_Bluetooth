@@ -1320,7 +1320,7 @@ void BtifAvSource::Init(btav_source_callbacks_t* callbacks, int max_connected_au
           !A2DP_IsSbcDualAudioEnabled() && GetInterfaceToProfiles()->config->isA2DPOffloadEnabled();
   log::info("a2dp_offload.enable={}", a2dp_offload_enabled_);
   osi_property_set(kSoftwareSharingProperty, A2DP_IsSbcDualAudioEnabled() ? "true" : "false");
-  A2DP_ResetSbcSharingLimits();
+  A2DP_ResetSharingLimits();
 
   is_a2dp_offload_codec_extensibility_enabled_ =
           !A2DP_IsSbcDualAudioEnabled() &&
@@ -1400,7 +1400,7 @@ int BtifAvSource::ReconfigureAudioSharing(bool enabled,
     std::promise<bool> released;
     SetActivePeer(RawAddress::kEmpty, std::move(released));
   }
-  A2DP_ResetSbcSharingLimits();
+  A2DP_ResetSharingLimits();
   // All media links are closed; keep the registered AVDTP endpoints and HFP intact.
   btif_a2dp_source_cleanup();
   A2DP_SetSbcDualAudioEnabled(enabled);
@@ -1415,12 +1415,20 @@ int BtifAvSource::ReconfigureAudioSharing(bool enabled,
   if (enabled) {
     priorities.clear();
     offloading.clear();
+    constexpr auto kSharingSbcPriority = static_cast<btav_a2dp_codec_priority_t>(1000);
     for (int i = BTAV_A2DP_CODEC_INDEX_SOURCE_MIN; i < BTAV_A2DP_CODEC_INDEX_SOURCE_EXT_MAX; ++i) {
       btav_a2dp_codec_config_t config{};
       config.codec_type = static_cast<btav_a2dp_codec_index_t>(i);
-      config.codec_priority = i == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC
-                                      ? BTAV_A2DP_CODEC_PRIORITY_HIGHEST
-                                      : BTAV_A2DP_CODEC_PRIORITY_DISABLED;
+      switch (i) {
+        case BTAV_A2DP_CODEC_INDEX_SOURCE_AAC:
+          config.codec_priority = BTAV_A2DP_CODEC_PRIORITY_HIGHEST;
+          break;
+        case BTAV_A2DP_CODEC_INDEX_SOURCE_SBC:
+          config.codec_priority = kSharingSbcPriority;
+          break;
+        default:
+          config.codec_priority = BTAV_A2DP_CODEC_PRIORITY_DISABLED;
+      }
       priorities.push_back(config);
     }
   }
@@ -1449,9 +1457,15 @@ int BtifAvSource::SharingCompatibility(const RawAddress& peer_address) {
   if (active_codec == nullptr || peer_codec == nullptr) {
     return kBtifAvSharingNotReady;
   }
-  if (active_codec->codecIndex() != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC ||
-      peer_codec->codecIndex() != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC) {
+  auto is_sharing_codec = [](btav_a2dp_codec_index_t index) {
+    return index == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC || index == BTAV_A2DP_CODEC_INDEX_SOURCE_AAC;
+  };
+  if (!is_sharing_codec(active_codec->codecIndex()) ||
+      !is_sharing_codec(peer_codec->codecIndex())) {
     return kBtifAvSharingIncompatible;
+  }
+  if (active_codec->codecIndex() != peer_codec->codecIndex()) {
+    return kBtifAvSharingCodecMismatch;
   }
   uint8_t active_config[AVDT_CODEC_SIZE]{};
   uint8_t peer_config[AVDT_CODEC_SIZE]{};
@@ -1459,7 +1473,7 @@ int BtifAvSource::SharingCompatibility(const RawAddress& peer_address) {
       !peer_codec->copyOutOtaCodecConfig(peer_config)) {
     return kBtifAvSharingNotReady;
   }
-  if (!A2DP_SbcSharingFormatEquals(active_config, peer_config)) {
+  if (!A2DP_SharingFormatEquals(active_config, peer_config)) {
     return kBtifAvSharingIncompatible;
   }
   const auto active_protection = bta_av_co_get_scmst_info(active_peer_);
@@ -1469,7 +1483,8 @@ int BtifAvSource::SharingCompatibility(const RawAddress& peer_address) {
   }
   tA2DP_ENCODER_INIT_PEER_PARAMS peer_params{};
   bta_av_co_get_peer_params(peer_address, &peer_params);
-  return A2DP_SbcSharingLimitsAccept(peer_config, peer_params.peer_mtu)
+  return A2DP_SharingLimitsAccept(peer_config, peer_params.peer_mtu,
+                                  peer_params.peer_supports_3mbps)
                  ? kBtifAvSharingCompatible
                  : kBtifAvSharingIncompatible;
 }
@@ -1479,13 +1494,12 @@ void BtifAvSource::NarrowSharingLimits(const RawAddress& active_peer_address) {
   auto narrow = [](const RawAddress& address) {
     auto* codec = bta_av_get_a2dp_peer_current_codec(address);
     uint8_t config[AVDT_CODEC_SIZE]{};
-    if (codec == nullptr || codec->codecIndex() != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC ||
-        !codec->copyOutOtaCodecConfig(config)) {
+    if (codec == nullptr || !codec->copyOutOtaCodecConfig(config)) {
       return;
     }
     tA2DP_ENCODER_INIT_PEER_PARAMS peer_params{};
     bta_av_co_get_peer_params(address, &peer_params);
-    if (!A2DP_NarrowSbcSharingLimits(config, peer_params.peer_mtu)) {
+    if (!A2DP_NarrowSharingLimits(config, peer_params.peer_mtu, peer_params.peer_supports_3mbps)) {
       log::warn("{} cannot decode the shared SBC stream", address);
     }
   };
@@ -1495,11 +1509,9 @@ void BtifAvSource::NarrowSharingLimits(const RawAddress& active_peer_address) {
       narrow(address);
     }
   }
-  int min_bitpool;
-  int max_bitpool;
-  uint16_t mtu;
-  A2DP_GetSbcSharingLimits(&min_bitpool, &max_bitpool, &mtu);
-  log::info("audio sharing limits: bitpool {}-{} mtu {}", min_bitpool, max_bitpool, mtu);
+  const tA2DP_SHARING_LIMITS limits = A2DP_GetSharingLimits();
+  log::info("audio sharing limits: bitpool {}-{} bit rate {} mtu {}", limits.min_bitpool,
+            limits.max_bitpool, limits.max_bitrate, limits.mtu);
 }
 
 uint16_t BtifAvSource::SharingAudioDelay() {

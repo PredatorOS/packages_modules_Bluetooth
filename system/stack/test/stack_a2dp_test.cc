@@ -866,29 +866,78 @@ TEST_F(A2dpCodecConfigTest, dual_audio_negotiates_identical_frames_for_different
   ASSERT_TRUE(second.init());
   ASSERT_TRUE(first.setCodecConfig(first_caps, true, first_config, true));
   ASSERT_TRUE(second.setCodecConfig(second_caps, true, second_config, true));
-  EXPECT_TRUE(A2DP_SbcSharingFormatEquals(first_config, second_config));
+  EXPECT_TRUE(A2DP_SharingFormatEquals(first_config, second_config));
   EXPECT_FALSE(A2DP_CodecEqualsSbc(first_config, second_config));
   EXPECT_EQ(first_config[6], 40);
   EXPECT_EQ(second_config[6], 53);
 
-  A2DP_ResetSbcSharingLimits();
-  ASSERT_TRUE(A2DP_NarrowSbcSharingLimits(second_config, 895));
-  ASSERT_TRUE(A2DP_NarrowSbcSharingLimits(first_config, 672));
-  int min_bitpool;
-  int max_bitpool;
-  uint16_t mtu;
-  A2DP_GetSbcSharingLimits(&min_bitpool, &max_bitpool, &mtu);
-  EXPECT_EQ(min_bitpool, 2);
-  EXPECT_EQ(max_bitpool, 40);
-  EXPECT_EQ(mtu, A2DP_SBC_SHARING_MAX_MTU);
-  EXPECT_TRUE(A2DP_SbcSharingLimitsAccept(first_config, 672));
-  EXPECT_TRUE(A2DP_SbcSharingLimitsAccept(second_config, 895));
-  EXPECT_FALSE(A2DP_SbcSharingLimitsAccept(second_config, 500));
-  A2DP_ResetSbcSharingLimits();
+  A2DP_ResetSharingLimits();
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(second_config, 895, true));
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(first_config, 672, false));
+  tA2DP_SHARING_LIMITS limits = A2DP_GetSharingLimits();
+  EXPECT_EQ(limits.min_bitpool, 2);
+  EXPECT_EQ(limits.max_bitpool, 40);
+  EXPECT_EQ(limits.mtu, A2DP_SBC_SHARING_MAX_MTU);
+  EXPECT_TRUE(A2DP_SharingLimitsAccept(first_config, 672, false));
+  EXPECT_TRUE(A2DP_SharingLimitsAccept(second_config, 895, true));
+  EXPECT_FALSE(A2DP_SharingLimitsAccept(second_config, 500, true));
+
+  A2DP_ResetSharingLimits();
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(second_config, 895, true));
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(first_config, 1005, true));
+  EXPECT_EQ(A2DP_GetSharingLimits().mtu, 895);
+  A2DP_ResetSharingLimits();
 
   // A receiver that cannot decode the shared channel mode must not receive it.
   second_caps[3] = A2DP_SBC_IE_SAMP_FREQ_44 | A2DP_SBC_IE_CH_MD_MONO;
   EXPECT_FALSE(second.setCodecConfig(second_caps, true, second_config, true));
+}
+
+TEST_F(A2dpCodecConfigTest, dual_audio_shares_aac_at_the_lowest_bit_rate) {
+  struct ResetDualAudio {
+    ~ResetDualAudio() {
+      A2DP_SetSbcDualAudioEnabled(false);
+      A2DP_ResetSharingLimits();
+    }
+  } reset;
+  A2DP_SetSbcDualAudioEnabled(true);
+  AvdtpSepConfig config{};
+  ASSERT_TRUE(A2DP_InitCodecConfig(BTAV_A2DP_CODEC_INDEX_SOURCE_AAC, &config));
+  EXPECT_EQ(A2DP_GetBitRateAac(config.codec_info), 256000);
+
+  uint8_t fast_caps[AVDT_CODEC_SIZE]{};
+  uint8_t slow_caps[AVDT_CODEC_SIZE]{};
+  memcpy(fast_caps, codec_info_aac_sink_capability, codec_info_aac_sink_capability[0] + 1);
+  memcpy(slow_caps, fast_caps, sizeof(slow_caps));
+  auto set_bitrate = [](uint8_t* caps, uint32_t bitrate) {
+    caps[6] = (caps[6] & 0x80) | ((bitrate >> 16) & 0x7f);
+    caps[7] = (bitrate >> 8) & 0xff;
+    caps[8] = bitrate & 0xff;
+  };
+  set_bitrate(fast_caps, 320000);
+  set_bitrate(slow_caps, 192000);
+  uint8_t fast_config[AVDT_CODEC_SIZE]{};
+  uint8_t slow_config[AVDT_CODEC_SIZE]{};
+  A2dpCodecs fast({});
+  A2dpCodecs slow({});
+  ASSERT_TRUE(fast.init());
+  ASSERT_TRUE(slow.init());
+  ASSERT_TRUE(fast.setCodecConfig(fast_caps, true, fast_config, true));
+  ASSERT_TRUE(slow.setCodecConfig(slow_caps, true, slow_config, true));
+  ASSERT_EQ(A2DP_GetCodecType(fast_config), A2DP_MEDIA_CT_AAC);
+  ASSERT_EQ(A2DP_GetCodecType(slow_config), A2DP_MEDIA_CT_AAC);
+  EXPECT_TRUE(A2DP_SharingFormatEquals(fast_config, slow_config));
+  EXPECT_EQ(A2DP_GetBitRateAac(fast_config), 256000);
+  EXPECT_EQ(A2DP_GetBitRateAac(slow_config), 192000);
+
+  A2DP_ResetSharingLimits();
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(fast_config, 1005, true));
+  ASSERT_TRUE(A2DP_NarrowSharingLimits(slow_config, 1005, true));
+  EXPECT_EQ(A2DP_GetSharingLimits().max_bitrate, 192000);
+  EXPECT_TRUE(A2DP_SharingLimitsAccept(fast_config, 1005, true));
+  EXPECT_TRUE(A2DP_SharingLimitsAccept(slow_config, 1005, true));
+
+  EXPECT_FALSE(A2DP_SharingFormatEquals(fast_config, codec_info_sbc));
 }
 
 TEST_F(A2dpCodecConfigTest, createCodec) {
